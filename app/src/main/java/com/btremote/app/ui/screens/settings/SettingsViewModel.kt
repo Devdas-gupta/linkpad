@@ -2,6 +2,9 @@ package com.btremote.app.ui.screens.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.btremote.app.bluetooth.BluetoothManager
+import com.btremote.app.bluetooth.ConnectionState
+import com.btremote.app.bluetooth.HidServiceController
 import com.btremote.app.data.AppPreferences
 import com.btremote.app.data.HostProfileRepository
 import com.btremote.app.data.HostProfilesState
@@ -18,7 +21,9 @@ import kotlinx.coroutines.launch
 class SettingsViewModel @Inject constructor(
     private val prefs: PreferencesRepository,
     private val profileRepo: HostProfileRepository,
-    private val airMouseController: AirMouseController
+    private val airMouseController: AirMouseController,
+    private val hidController: HidServiceController,
+    private val btManager: BluetoothManager
 ) : ViewModel() {
 
     val preferences: StateFlow<AppPreferences> = prefs.preferences
@@ -27,11 +32,29 @@ class SettingsViewModel @Inject constructor(
     val profilesState: StateFlow<HostProfilesState> = profileRepo.state
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HostProfilesState.DEFAULT)
 
-    /** Returns true if the device has TYPE_GAME_ROTATION_VECTOR sensor. */
+    val connectionState: StateFlow<ConnectionState> = hidController.connectionState
+    val appRegistered: StateFlow<Boolean> = hidController.appRegistered
+
     fun isGameModeAvailable(): Boolean = airMouseController.isGameModeAvailable
+    fun isSensorAvailable(): Boolean = airMouseController.isSensorAvailable
+    fun isBluetoothSupported(): Boolean = btManager.isBluetoothSupported()
+    fun isBluetoothEnabled(): Boolean = btManager.isBluetoothEnabled()
+    fun hasConnectPermission(): Boolean = btManager.hasConnectPermission()
+    fun hasScanPermission(): Boolean = btManager.hasScanPermission()
 
     fun setPointerSpeed(v: Int) = viewModelScope.launch { prefs.setPointerSpeed(v) }
     fun setScrollSpeed(v: Int) = viewModelScope.launch { prefs.setScrollSpeed(v) }
+    fun setPointerAcceleration(v: Boolean) = viewModelScope.launch { prefs.setPointerAcceleration(v) }
+    fun setNaturalScrolling(v: Boolean) = viewModelScope.launch { prefs.setNaturalScrolling(v) }
+    fun setPinchToZoomEnabled(v: Boolean) = viewModelScope.launch { prefs.setPinchToZoomEnabled(v) }
+    fun setMultiFingerGesturesEnabled(v: Boolean) = viewModelScope.launch { prefs.setMultiFingerGesturesEnabled(v) }
+    fun setThreeFingerDragEnabled(v: Boolean) = viewModelScope.launch { prefs.setThreeFingerDragEnabled(v) }
+    fun setNaturalGestureSwipes(v: Boolean) = viewModelScope.launch { prefs.setNaturalGestureSwipes(v) }
+    fun setThreeFingerTapAction(v: String) = viewModelScope.launch { prefs.setThreeFingerTapAction(v) }
+    fun setFourFingerTapAction(v: String) = viewModelScope.launch { prefs.setFourFingerTapAction(v) }
+    fun setFourFingerHorizontalAction(v: String) = viewModelScope.launch { prefs.setFourFingerHorizontalAction(v) }
+    fun setRemoteMode(v: String) = viewModelScope.launch { prefs.setRemoteMode(v) }
+
     fun setAirMouseEnabled(v: Boolean) = viewModelScope.launch { prefs.setAirMouseEnabled(v) }
     fun setAirMouseSensitivity(v: Int) = viewModelScope.launch { prefs.setAirMouseSensitivity(v) }
     fun setScrollBarPosition(v: String) = viewModelScope.launch { prefs.setScrollBarPosition(v) }
@@ -39,6 +62,7 @@ class SettingsViewModel @Inject constructor(
     fun setMouseButtonsPosition(v: String) = viewModelScope.launch { prefs.setMouseButtonsPosition(v) }
     fun setShowShortcutsWin(v: Boolean) = viewModelScope.launch { prefs.setShowShortcutsWin(v) }
     fun setShowShortcutsMac(v: Boolean) = viewModelScope.launch { prefs.setShowShortcutsMac(v) }
+    fun setShowShortcutsDeck(v: Boolean) = viewModelScope.launch { prefs.setShowShortcutsDeck(v) }
     fun setShowFKeys(v: Boolean) = viewModelScope.launch { prefs.setShowFKeys(v) }
     fun setShowArrows(v: Boolean) = viewModelScope.launch { prefs.setShowArrows(v) }
     fun setShowEdit(v: Boolean) = viewModelScope.launch { prefs.setShowEdit(v) }

@@ -1,12 +1,11 @@
 package com.btremote.app.bluetooth
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import androidx.annotation.RequiresApi
-import android.os.Build
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -24,7 +23,6 @@ import kotlinx.coroutines.launch
  * BUG 20: Now collects connectionState flow in onStartListening so tile
  * reflects real-time connection changes while the shade is open.
  */
-@RequiresApi(Build.VERSION_CODES.N)
 @AndroidEntryPoint
 class LinkpadQsTileService : TileService() {
 
@@ -66,23 +64,31 @@ class LinkpadQsTileService : TileService() {
             )
             startActivityAndCollapse(pendingIntent)
         } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
+            launchLegacyTileActivity(intent)
         }
         updateTile()
+    }
+
+    @Suppress("DEPRECATION")
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun launchLegacyTileActivity(intent: Intent) {
+        startActivityAndCollapse(intent)
     }
 
     private fun buildLaunchIntent(): Intent =
         packageManager.getLaunchIntentForPackage(packageName)
             ?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            } ?: Intent()
+            } ?: Intent(this, com.btremote.app.MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
 
     private fun updateTile() {
         val tile = qsTile ?: return
-        val connected = controller.connectionState.value is ConnectionState.Connected
-        val deviceName = (controller.connectionState.value as? ConnectionState.Connected)
-            ?.let { runCatching { it.device.name }.getOrNull() } ?: ""
+        val conn = controller.connectionState.value
+        val connected = conn is ConnectionState.Connected
+        val deviceName = (conn as? ConnectionState.Connected)
+            ?.let { it.deviceName ?: it.device.address } ?: ""
 
         tile.state   = if (connected) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label   = "Linkpad"

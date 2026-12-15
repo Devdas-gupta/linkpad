@@ -3,13 +3,13 @@ package com.btremote.app.ui.screens.connect
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -33,10 +33,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.BluetoothSearching
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.BluetoothDisabled
-import androidx.compose.material.icons.outlined.BluetoothSearching
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -60,33 +65,45 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.btremote.app.bluetooth.ConnectionState
+import com.btremote.app.bluetooth.DeviceCategory
 import com.btremote.app.bluetooth.DiscoveredDevice
+import com.btremote.app.bluetooth.deviceAddress
 import com.btremote.app.bluetooth.deviceName
 import com.btremote.app.data.PairedDeviceEntry
+import com.btremote.app.ui.theme.synth
 
 @Composable
 fun ConnectScreen(
     modifier: Modifier = Modifier,
     viewModel: ConnectViewModel = hiltViewModel()
 ) {
-    val results     by viewModel.scanResults.collectAsStateWithLifecycle()
-    val scanning    by viewModel.scanning.collectAsStateWithLifecycle()
-    val state       by viewModel.connectionState.collectAsStateWithLifecycle()
-    val paired      by viewModel.pairedHistory.collectAsStateWithLifecycle()
-    val btEnabled   by viewModel.bluetoothEnabled.collectAsStateWithLifecycle()
+    val results by viewModel.scanResults.collectAsStateWithLifecycle()
+    val scanning by viewModel.scanning.collectAsStateWithLifecycle()
+    val state by viewModel.connectionState.collectAsStateWithLifecycle()
+    val paired by viewModel.pairedHistory.collectAsStateWithLifecycle()
+    val btEnabled by viewModel.bluetoothEnabled.collectAsStateWithLifecycle()
+    val btSupported = remember { viewModel.supportsBluetooth() }
+    val context = LocalContext.current
 
-    // BUG 39 — permissionGranted initializes to false (was true, hid denied state on launch)
+    fun checkBtPermissions(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+    } else true
+
     var permissionGranted by remember { mutableStateOf(false) }
     val scanLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { res ->
-        permissionGranted = res.values.all { it }
+    ) { _ ->
+        permissionGranted = checkBtPermissions()
         if (permissionGranted) viewModel.startScan()
     }
 
@@ -94,20 +111,9 @@ fun ConnectScreen(
         ActivityResultContracts.StartActivityForResult()
     ) { _ -> viewModel.refreshBluetoothEnabled() }
 
-    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) {
         viewModel.refreshBluetoothEnabled()
-        // BUG 39 — Check if permissions are already granted at runtime
-        permissionGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            androidx.core.content.ContextCompat.checkSelfPermission(
-                context, Manifest.permission.BLUETOOTH_CONNECT
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
-            androidx.core.content.ContextCompat.checkSelfPermission(
-                context, Manifest.permission.BLUETOOTH_SCAN
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
+        permissionGranted = checkBtPermissions()
     }
     DisposableEffect(Unit) { onDispose { viewModel.stopScan() } }
 
@@ -116,6 +122,11 @@ fun ConnectScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
+        if (!btSupported) {
+            NoBluetoothCard()
+            return@Column
+        }
+
         if (!btEnabled) {
             EnableBluetoothCard(onEnable = {
                 enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
@@ -128,13 +139,36 @@ fun ConnectScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        // ── Scan button with pulsing animation ──
+        when (val s = state) {
+            is ConnectionState.Connecting -> {
+                ConnectingStatusCard(
+                    deviceName = s.deviceName ?: s.device.address,
+                    onCancel = viewModel::disconnect
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+            is ConnectionState.Error -> {
+                ConnectionErrorCard(
+                    message = s.message,
+                    onOpenBtSettings = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+            else -> Unit
+        }
+
         ScanButton(
             scanning = scanning,
-            enabled  = btEnabled,
-            onClick  = {
+            enabled = btEnabled,
+            onClick = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    // BUG 14 — BLUETOOTH_ADVERTISE removed (unrelated to HID scanning)
                     scanLauncher.launch(
                         arrayOf(
                             Manifest.permission.BLUETOOTH_CONNECT,
@@ -163,18 +197,23 @@ fun ConnectScreen(
         }
 
         if (paired.isNotEmpty()) {
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             SectionLabel("PAIRED HISTORY")
             Spacer(Modifier.height(8.dp))
             paired.forEach { entry ->
-                PairedRow(entry,
-                    onClick   = { viewModel.reconnect(entry) },
-                    onForget  = { viewModel.forget(entry) })
+                val isActive = state is ConnectionState.Connected &&
+                    state.deviceAddress.equals(entry.address, ignoreCase = true)
+                PairedRow(
+                    entry = entry,
+                    isConnected = isActive,
+                    onClick = { viewModel.reconnect(entry) },
+                    onForget = { viewModel.forget(entry) }
+                )
                 Spacer(Modifier.height(8.dp))
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         SectionLabel("DISCOVERED")
         Spacer(Modifier.height(8.dp))
 
@@ -186,7 +225,7 @@ fun ConnectScreen(
                             ScanningRings()
                             Spacer(Modifier.height(16.dp))
                             Text(
-                                "Scanning for devices…",
+                                "Scanning for Mac, PC, Steam Deck, TV…",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyMedium
                             )
@@ -202,7 +241,13 @@ fun ConnectScreen(
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(results, key = { it.address }) { device ->
-                        DeviceRow(device, onClick = { viewModel.connect(device) })
+                        val isActive = state is ConnectionState.Connected &&
+                            state.deviceAddress.equals(device.address, ignoreCase = true)
+                        DeviceRow(
+                            device = device,
+                            isConnected = isActive,
+                            onClick = { viewModel.connect(device) }
+                        )
                     }
                 }
             }
@@ -210,8 +255,65 @@ fun ConnectScreen(
     }
 }
 
-// ── Pulsing concentric rings shown while scanning ──────────────────────────
-// BUG 43 — 3 rings with staggered delays for premium sonar animation
+@Composable
+private fun ConnectingStatusCard(deviceName: String, onCancel: () -> Unit) {
+    val palette = MaterialTheme.synth
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, palette.violet.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.5.dp,
+                color = palette.violet
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Connecting…", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                Text(deviceName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TextButton(onClick = onCancel) {
+                Text("CANCEL", style = MaterialTheme.typography.labelLarge, color = palette.error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionErrorCard(message: String, onOpenBtSettings: () -> Unit) {
+    val palette = MaterialTheme.synth
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, palette.error.copy(alpha = 0.65f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Outlined.ErrorOutline, null, tint = palette.error, modifier = Modifier.size(26.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(message, style = MaterialTheme.typography.titleSmall, color = palette.error)
+                Text(
+                    "Make sure host Bluetooth is discoverable. If previously paired, Forget Linkpad on host & re-pair.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = onOpenBtSettings) {
+                Text("BT", style = MaterialTheme.typography.labelLarge, color = palette.cyan)
+            }
+        }
+    }
+}
 
 @Composable
 private fun ScanningRings() {
@@ -236,7 +338,6 @@ private fun ScanningRings() {
         animationSpec = infiniteRepeatable(tween(1600, 533, easing = LinearEasing)),
         label = "ring2a"
     )
-    // Ring 3 — 1/3 phase offset for even stagger
     val scale3 by transition.animateFloat(
         initialValue = 0.3f, targetValue = 1.4f,
         animationSpec = infiniteRepeatable(tween(1600, 1066, easing = LinearEasing)),
@@ -281,7 +382,7 @@ private fun ScanningRings() {
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                Icons.Outlined.BluetoothSearching,
+                Icons.AutoMirrored.Outlined.BluetoothSearching,
                 null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp)
@@ -290,34 +391,32 @@ private fun ScanningRings() {
     }
 }
 
-// ── Scan / Stop button ─────────────────────────────────────────────────────
-
 @Composable
 private fun ScanButton(scanning: Boolean, enabled: Boolean, onClick: () -> Unit, onStop: () -> Unit) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
             onClick = onClick,
-            modifier = Modifier.weight(1f).height(56.dp),
+            modifier = Modifier.weight(1f).height(54.dp),
             shape = RoundedCornerShape(16.dp),
             enabled = enabled && !scanning,
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
         ) {
-            Icon(Icons.Outlined.BluetoothSearching, null, tint = Color.White)
+            Icon(Icons.AutoMirrored.Outlined.BluetoothSearching, null, tint = MaterialTheme.colorScheme.onPrimary)
             Spacer(Modifier.width(10.dp))
             Text(
                 when {
                     !enabled -> "BLUETOOTH OFF"
                     scanning -> "SCANNING…"
-                    else     -> "SCAN FOR DEVICES"
+                    else -> "SCAN FOR DEVICES"
                 },
                 style = MaterialTheme.typography.labelLarge,
-                color = Color.White
+                color = MaterialTheme.colorScheme.onPrimary
             )
         }
         if (scanning) {
             OutlinedButton(
                 onClick = onStop,
-                modifier = Modifier.height(56.dp),
+                modifier = Modifier.height(54.dp),
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Text("STOP", style = MaterialTheme.typography.labelLarge)
@@ -353,7 +452,41 @@ private fun EnableBluetoothCard(onEnable: () -> Unit) {
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
             ) {
-                Text("ENABLE", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                Text("ENABLE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoBluetoothCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Outlined.BluetoothDisabled, null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(28.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Bluetooth not supported",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "This device has no Bluetooth adapter, so Linkpad can't connect to a host.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -370,72 +503,126 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun DeviceRow(device: DiscoveredDevice, onClick: () -> Unit) {
+private fun DeviceRow(
+    device: DiscoveredDevice,
+    isConnected: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = MaterialTheme.synth
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(
+            1.dp,
+            if (isConnected) palette.green.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
+        )
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BluetoothBadge()
+            BluetoothBadge(categoryIcon(device.category), isConnected)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(device.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                Text(device.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    device.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    buildString {
+                        append(device.address)
+                        if (device.bonded) append(" · Paired")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             if (device.rssi != 0) {
                 SignalStrength(device.rssi)
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
             }
-            TextButton(onClick = onClick) {
-                Text("CONNECT", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            if (isConnected) {
+                Text("ACTIVE", style = MaterialTheme.typography.labelMedium, color = palette.green)
+            } else {
+                TextButton(onClick = onClick) {
+                    Text("CONNECT", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PairedRow(entry: PairedDeviceEntry, onClick: () -> Unit, onForget: () -> Unit) {
+private fun PairedRow(
+    entry: PairedDeviceEntry,
+    isConnected: Boolean,
+    onClick: () -> Unit,
+    onForget: () -> Unit
+) {
+    val palette = MaterialTheme.synth
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(
+            1.dp,
+            if (isConnected) palette.green.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline
+        )
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BluetoothBadge()
+            BluetoothBadge(Icons.Outlined.Bluetooth, isConnected)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(entry.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    entry.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(entry.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onForget) {
                 Icon(Icons.Outlined.Delete, "Forget", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = onClick) {
-                Text("RECONNECT", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            if (isConnected) {
+                Text("ACTIVE", style = MaterialTheme.typography.labelMedium, color = palette.green)
+            } else {
+                TextButton(onClick = onClick) {
+                    Text("RECONNECT", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                }
             }
         }
     }
 }
 
+private fun categoryIcon(category: DeviceCategory): ImageVector = when (category) {
+    DeviceCategory.COMPUTER -> Icons.Outlined.Computer
+    DeviceCategory.TV_AUDIO -> Icons.Outlined.Tv
+    DeviceCategory.PHONE -> Icons.Outlined.Smartphone
+    DeviceCategory.PERIPHERAL -> Icons.Outlined.SportsEsports
+    DeviceCategory.OTHER -> Icons.Outlined.Bluetooth
+}
+
 @Composable
-private fun BluetoothBadge() {
+private fun BluetoothBadge(icon: ImageVector, isConnected: Boolean) {
+    val palette = MaterialTheme.synth
+    val tint = if (isConnected) palette.green else MaterialTheme.colorScheme.primary
     Box(
         modifier = Modifier
             .size(44.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+            .background(tint.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.Outlined.Bluetooth, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -445,7 +632,7 @@ private fun SignalStrength(rssi: Int) {
         rssi >= -55 -> 3
         rssi >= -75 -> 2
         rssi >= -90 -> 1
-        else        -> 0
+        else -> 0
     }
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         listOf(6, 10, 14).forEachIndexed { idx, h ->
@@ -504,7 +691,7 @@ private fun PermissionDeniedCard() {
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             ) {
-                Text("SETTINGS", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                Text("SETTINGS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onError)
             }
         }
     }

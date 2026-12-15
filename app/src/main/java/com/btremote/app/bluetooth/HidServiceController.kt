@@ -72,7 +72,8 @@ class HidServiceController @Inject constructor(
         // Start gyro air mouse observer (app-wide, screen-independent)
         airMouseController.startWatching()
         val intent = Intent(context, HidService::class.java)
-        if (backgroundRun && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (backgroundRun) {
+            intent.putExtra(HidService.EXTRA_REQUIRE_FOREGROUND, true)
             context.startForegroundService(intent)
         } else {
             context.startService(intent)

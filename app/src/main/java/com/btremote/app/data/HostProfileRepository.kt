@@ -31,6 +31,7 @@ data class HostProfilesState(
             profiles = listOf(
                 HostProfile("p_mac", "Mac", "mac", "", ""),
                 HostProfile("p_pc", "PC", "windows", "", ""),
+                HostProfile("p_deck", "Steam Deck", "steamdeck", "", ""),
                 HostProfile("p_ipad", "iPad", "auto", "", "")
             ),
             activeId = "p_mac"
@@ -110,6 +111,7 @@ class HostProfileRepository @Inject constructor(
     private fun defaultProfiles(): List<HostProfile> = listOf(
         HostProfile("p_mac", "Mac", "mac", "", ""),
         HostProfile("p_pc", "PC", "windows", "", ""),
+        HostProfile("p_deck", "Steam Deck", "steamdeck", "", ""),
         HostProfile("p_ipad", "iPad", "auto", "", "")
     )
 

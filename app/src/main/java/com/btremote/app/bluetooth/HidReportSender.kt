@@ -8,8 +8,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.max
-import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -94,33 +92,7 @@ class HidReportSender @Inject constructor() {
             lastReportSentTime = System.currentTimeMillis()
             while (true) {
                 if (mouseDirty.compareAndSet(true, false)) {
-                    // BUG 7 — Use getAndSet(0) to atomically drain accumulator
-                    // avoids over-subtraction race between queueMouseMove and coalesce loop
-                    val rawX = accumX.getAndSet(0)
-                    val rawY = accumY.getAndSet(0)
-                    val rawScroll = accumScroll.getAndSet(0)
-                    val rawHScroll = accumHScroll.getAndSet(0)
-
-                    val dx = rawX.coerceIn(-127, 127)
-                    val dy = rawY.coerceIn(-127, 127)
-                    val sc = rawScroll.coerceIn(-127, 127)
-                    val hs = rawHScroll.coerceIn(-127, 127)
-
-                    // Add back any excess that was clamped
-                    val excessX = rawX - dx
-                    val excessY = rawY - dy
-                    val excessSc = rawScroll - sc
-                    val excessHs = rawHScroll - hs
-
-                    if (excessX != 0) accumX.addAndGet(excessX)
-                    if (excessY != 0) accumY.addAndGet(excessY)
-                    if (excessSc != 0) accumScroll.addAndGet(excessSc)
-                    if (excessHs != 0) accumHScroll.addAndGet(excessHs)
-
-                    if (accumX.get() != 0 || accumY.get() != 0 || accumScroll.get() != 0 || accumHScroll.get() != 0) {
-                        mouseDirty.set(true)
-                    }
-
+                    val (dx, dy, sc, hs) = drainClampedMouseDeltas()
                     sendMouseReport(mouseButtonsAtomic.get(), dx, dy, sc, hs)
                 } else {
                     val now = System.currentTimeMillis()
@@ -133,6 +105,34 @@ class HidReportSender @Inject constructor() {
                 delay(mouseRateMs)
             }
         }
+    }
+
+    /** Atomically drains pending mouse/scroll deltas, re-queueing any >127px excess for the next report. */
+    private fun drainClampedMouseDeltas(): IntArray {
+        val rawX = accumX.getAndSet(0)
+        val rawY = accumY.getAndSet(0)
+        val rawScroll = accumScroll.getAndSet(0)
+        val rawHScroll = accumHScroll.getAndSet(0)
+
+        val dx = rawX.coerceIn(-127, 127)
+        val dy = rawY.coerceIn(-127, 127)
+        val sc = rawScroll.coerceIn(-127, 127)
+        val hs = rawHScroll.coerceIn(-127, 127)
+
+        val excessX = rawX - dx
+        val excessY = rawY - dy
+        val excessSc = rawScroll - sc
+        val excessHs = rawHScroll - hs
+
+        if (excessX != 0) accumX.addAndGet(excessX)
+        if (excessY != 0) accumY.addAndGet(excessY)
+        if (excessSc != 0) accumScroll.addAndGet(excessSc)
+        if (excessHs != 0) accumHScroll.addAndGet(excessHs)
+
+        if (accumX.get() != 0 || accumY.get() != 0 || accumScroll.get() != 0 || accumHScroll.get() != 0) {
+            mouseDirty.set(true)
+        }
+        return intArrayOf(dx, dy, sc, hs)
     }
 
     private fun stopCoalesceLoop() {
@@ -178,11 +178,8 @@ class HidReportSender @Inject constructor() {
     }
 
     private fun flushMouseImmediate() {
-        val dx = accumX.getAndSet(0)
-        val dy = accumY.getAndSet(0)
-        val sc = accumScroll.getAndSet(0)
-        val hs = accumHScroll.getAndSet(0)
         mouseDirty.set(false)
+        val (dx, dy, sc, hs) = drainClampedMouseDeltas()
         sendMouseReport(mouseButtonsAtomic.get(), dx, dy, sc, hs)
     }
 
@@ -222,8 +219,10 @@ class HidReportSender @Inject constructor() {
 
     suspend fun keyUp(keyCode: HidKeyCode, modifierMask: Int = 0): Unit = kbMutex.withLock {
         kbModifiers = kbModifiers and modifierMask.inv()
-        val idx = kbSlots.indexOf(keyCode.code.toInt() and 0xFF)
-        if (idx >= 0) kbSlots[idx] = 0
+        if (keyCode != HidKeyCode.NONE) {
+            val idx = kbSlots.indexOf(keyCode.code.toInt() and 0xFF)
+            if (idx >= 0) kbSlots[idx] = 0
+        }
         sendKeyboardState()
     }
 
@@ -236,6 +235,14 @@ class HidReportSender @Inject constructor() {
                 keyUp(keyCode, modifiers)
             }
         }
+    }
+
+    /**
+     * Sends an OS shortcut / gesture key combo with a slightly longer hold duration (28 ms)
+     * so hosts running Classic BT sniff/poll intervals (macOS, SteamOS, Windows) never drop it.
+     */
+    suspend fun pressShortcut(keyCode: HidKeyCode, modifiers: Int = 0, holdMs: Long = 28L) {
+        pressAndRelease(keyCode, modifiers, holdMs)
     }
 
     suspend fun typeChar(c: Char, holdMs: Long = 10L, gapMs: Long = 10L) {
@@ -312,8 +319,6 @@ class HidReportSender @Inject constructor() {
         }
         false
     }
-
-    private fun clamp8(value: Int): Byte = min(127, max(-127, value)).toByte()
 
     fun resetState() {
         mouseButtonsAtomic.set(0)

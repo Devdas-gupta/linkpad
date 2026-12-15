@@ -11,7 +11,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -40,20 +42,30 @@ class AirMouseController @Inject constructor(
     val isGameModeAvailable: Boolean get() = sensor.isGameModeAvailable()
     val isSensorAvailable: Boolean get() = sensor.isAvailable()
 
+    private data class SensorConfig(
+        val enabled: Boolean,
+        val sensitivity: Int,
+        val invert: Boolean,
+        val gameMode: Boolean
+    )
+
     /**
      * Call once at app start. Watches prefs and automatically
-     * starts/stops/reconfigures the gyro as preferences change.
+     * starts/stops/reconfigures the gyro ONLY when air-mouse settings change.
      */
     fun startWatching() {
         if (prefWatchJob?.isActive == true) return
         prefWatchJob = scope.launch {
-            prefs.preferences.collect { p ->
-                if (p.airMouseEnabled && sensor.isAvailable()) {
-                    startSensor(p.airMouseSensitivity, p.airMouseInvert, p.airMouseGameMode)
-                } else {
-                    stopSensor()
+            prefs.preferences
+                .map { SensorConfig(it.airMouseEnabled, it.airMouseSensitivity, it.airMouseInvert, it.airMouseGameMode) }
+                .distinctUntilChanged()
+                .collect { cfg ->
+                    if (cfg.enabled && sensor.isAvailable()) {
+                        startSensor(cfg.sensitivity, cfg.invert, cfg.gameMode)
+                    } else {
+                        stopSensor()
+                    }
                 }
-            }
         }
     }
 
@@ -66,11 +78,21 @@ class AirMouseController @Inject constructor(
             } else {
                 sensor.deltas(sensitivity, invert)
             }
+            var remX = 0f
+            var remY = 0f
             flow.collect { (dx, dy) ->
                 _tilt.value = dx to dy
                 val sender = reportSender
                 if (sender.isReady()) {
-                    sender.queueMouseMove(dx.toInt(), dy.toInt())
+                    remX += dx
+                    remY += dy
+                    val ix = remX.toInt()
+                    val iy = remY.toInt()
+                    if (ix != 0 || iy != 0) {
+                        sender.queueMouseMove(ix, iy)
+                        remX -= ix
+                        remY -= iy
+                    }
                 }
             }
         }

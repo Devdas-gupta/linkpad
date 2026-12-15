@@ -30,6 +30,12 @@ class AirMouseSensor @Inject constructor(
     fun isAvailable(): Boolean = gyro != null || gameRotVec != null
     fun isGameModeAvailable(): Boolean = gameRotVec != null
 
+    private fun applyCurve(v: Float, multiplier: Float, quadraticWeight: Float): Float {
+        if (v == 0f) return 0f
+        val a = abs(v)
+        return sign(v) * (a * multiplier + a * a * multiplier * quadraticWeight)
+    }
+
     /**
      * Classic gyroscope mode — raw angular velocity with low-pass filter.
      * sensitivity range 1..20 (default 8). Higher = faster cursor.
@@ -69,15 +75,9 @@ class AirMouseSensor @Inject constructor(
                 val ax = if (abs(fx) < deadZone) 0f else fx
                 val ay = if (abs(fy) < deadZone) 0f else fy
 
-                // Non-linear (square-root boost) sensitivity curve:
-                // slow = precise, fast = quick
-                fun curve(v: Float): Float {
-                    val a = abs(v)
-                    return sign(v) * (a * multiplier + a * a * multiplier * 0.15f)
-                }
-
-                val dx = sign * curve(ax)
-                val dy = sign * curve(ay)
+                // Non-linear sensitivity curve: slow = precise, fast = quick (zero per-event allocation)
+                val dx = sign * applyCurve(ax, multiplier, 0.15f)
+                val dy = sign * applyCurve(ay, multiplier, 0.15f)
                 if (dx != 0f || dy != 0f) trySend(dx to dy)
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -143,14 +143,9 @@ class AirMouseSensor @Inject constructor(
                 val ax = if (abs(dYaw)   < deadZone) 0f else dYaw
                 val ay = if (abs(dPitch) < deadZone) 0f else dPitch
 
-                // Non-linear curve for precision at slow speed
-                fun curve(v: Float): Float {
-                    val a = abs(v)
-                    return sign(v) * (a * multiplier + a * a * multiplier * 0.3f)
-                }
-
-                val dx = sign * curve(ax)
-                val dy = sign * curve(ay)
+                // Non-linear curve for precision at slow speed (zero per-event allocation)
+                val dx = sign * applyCurve(ax, multiplier, 0.3f)
+                val dy = sign * applyCurve(ay, multiplier, 0.3f)
                 if (dx != 0f || dy != 0f) trySend(dx to dy)
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

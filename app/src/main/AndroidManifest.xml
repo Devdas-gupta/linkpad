@@ -9,6 +9,7 @@
     <!-- BUG 14: Removed BLUETOOTH_ADVERTISE — it's for BLE advertising, unrelated to HID, Play Store red flag -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- BUG 22: Boot receiver permission for auto-start on reboot -->

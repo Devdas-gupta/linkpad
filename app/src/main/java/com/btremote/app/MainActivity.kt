@@ -14,11 +14,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.btremote.app.bluetooth.ConnectionState
 import com.btremote.app.bluetooth.ConsumerUsage
+import com.btremote.app.bluetooth.DirectInputKeyMapper
 import com.btremote.app.bluetooth.HidServiceController
 import com.btremote.app.bluetooth.MouseButtonMask
 import com.btremote.app.data.PreferencesRepository
@@ -42,8 +45,9 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var serviceStarted: Boolean = false
 
-    // BUG 19 — Cache volumeButtonAction as a StateFlow so handleVolumeKey reads synchronously
+    // Cache volumeButtonAction & directInputMode as StateFlows for synchronous key handlers
     private lateinit var volumeActionFlow: StateFlow<String>
+    private lateinit var directInputFlow: StateFlow<Boolean>
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -56,15 +60,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // BUG 19 — Initialize the StateFlow before any UI setup
         volumeActionFlow = preferencesRepository.preferences
             .map { it.volumeButtonAction }
             .stateIn(lifecycleScope, SharingStarted.Eagerly, "remote")
+        directInputFlow = preferencesRepository.preferences
+            .map { it.directInputMode }
+            .stateIn(lifecycleScope, SharingStarted.Eagerly, false)
         ensurePermissionsAndStart()
 
         setContent {
             val prefs by preferencesRepository.preferences.collectAsState(initial = null)
             val themeMode = prefs?.themeMode ?: "system"
+            val hapticsEnabled = prefs?.touchVibrations ?: true
 
             LaunchedEffect(prefs?.keepScreenOn) {
                 if (prefs?.keepScreenOn == true) {
@@ -80,11 +87,9 @@ class MainActivity : ComponentActivity() {
                 applyFullscreen(prefs?.fullscreenMode ?: false)
             }
 
-            val onboardingDone by preferencesRepository.preferences
-                .map { it.onboardingComplete }
-                .collectAsState(initial = null)
+            val onboardingDone = prefs?.onboardingComplete
 
-            BTRemoteTheme(themeMode = themeMode) {
+            BTRemoteTheme(themeMode = themeMode, hapticsEnabled = hapticsEnabled) {
                 val start = when (onboardingDone) {
                     false -> com.btremote.app.ui.navigation.Routes.ONBOARDING
                     true  -> com.btremote.app.ui.navigation.Routes.HOME
@@ -107,19 +112,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun ensurePermissionsAndStart() {
+        val toRequest = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (hasBluetoothPermissions()) {
-                startServiceOnce()
-            } else {
-                // BUG 14 — BLUETOOTH_ADVERTISE removed: unrelated to HID scanning
-                val toRequest = mutableListOf(
-                    Manifest.permission.BLUETOOTH_CONNECT,
-                    Manifest.permission.BLUETOOTH_SCAN
-                )
-                permLauncher.launch(toRequest.toTypedArray())
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                toRequest.add(Manifest.permission.BLUETOOTH_CONNECT)
             }
-        } else {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+                toRequest.add(Manifest.permission.BLUETOOTH_SCAN)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                toRequest.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (hasBluetoothPermissions()) {
             startServiceOnce()
+        }
+        if (toRequest.isNotEmpty()) {
+            permLauncher.launch(toRequest.toTypedArray())
         }
     }
 
@@ -150,8 +161,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun handleDirectInputEvent(event: KeyEvent): Boolean {
+        if (!directInputFlow.value) return false
+        if (controller.connectionState.value !is ConnectionState.Connected) return false
+        val sender = controller.reportSender
+        if (!sender.isReady()) return false
+
+        // Keep Android back & volume buttons behaving per their dedicated handlers
+        val code = event.keyCode
+        if (code == KeyEvent.KEYCODE_BACK ||
+            code == KeyEvent.KEYCODE_VOLUME_UP ||
+            code == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            code == KeyEvent.KEYCODE_POWER
+        ) {
+            return false
+        }
+
+        // Only intercept physical/hardware keyboard events when Direct Input Mode is on
+        val isHardwareSource = (event.deviceId > 0) &&
+            (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0)
+        if (!isHardwareSource) return false
+
+        val mapped = DirectInputKeyMapper.mapKey(code, event.metaState) ?: return false
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount == 0) {
+                    lifecycleScope.launch { sender.keyDown(mapped.keyCode, mapped.modifiers) }
+                }
+                return true
+            }
+            KeyEvent.ACTION_UP -> {
+                lifecycleScope.launch { sender.keyUp(mapped.keyCode, mapped.modifiers) }
+                return true
+            }
+        }
+        return false
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (handleVolumeKey(keyCode, true)) return true
+        if (event != null && handleDirectInputEvent(event)) return true
         return super.onKeyDown(keyCode, event)
     }
 
@@ -162,6 +211,7 @@ class MainActivity : ComponentActivity() {
                 if (action != "system") return true
             }
         }
+        if (event != null && handleDirectInputEvent(event)) return true
         return super.onKeyUp(keyCode, event)
     }
 
@@ -212,38 +262,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyOverLockScreen(enable: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(enable)
-            setTurnScreenOn(enable)
-        } else {
-            @Suppress("DEPRECATION")
-            if (enable) {
-                window.addFlags(
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                )
-            } else {
-                window.clearFlags(
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                )
-            }
-        }
+        setShowWhenLocked(enable)
+        setTurnScreenOn(enable)
     }
 
     private fun applyFullscreen(enable: Boolean) {
-        @Suppress("DEPRECATION")
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         if (enable) {
-            window.decorView.systemUiVisibility = (
-                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                )
+            insetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+            insetsController.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 }

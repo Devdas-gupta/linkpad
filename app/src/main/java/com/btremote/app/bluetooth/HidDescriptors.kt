@@ -21,7 +21,7 @@ object HidDescriptors {
      * Combined HID descriptor matching the commercial APK byte-for-byte.
      *
      *   Report ID 1 = Boot Keyboard (8 bytes: modifier, reserved, k1..k6)
-     *   Report ID 2 = Mouse (4 bytes: buttons[1], dx[1], dy[1], wheel[1])
+     *   Report ID 2 = Mouse (5 bytes: buttons[1], dx[1], dy[1], wheel[1], acPan[1])
      *   Report ID 3 = Consumer Control (2 bytes: little-endian usage)
      */
     val COMBINED_DESCRIPTOR: ByteArray = byteArrayOf(
@@ -141,13 +141,14 @@ enum class HidKeyCode(val code: Byte) {
     PRINT_SCREEN(0x46), SCROLL_LOCK(0x47), PAUSE(0x48),
     INSERT(0x49), HOME(0x4A), PAGE_UP(0x4B), DELETE(0x4C),
     END(0x4D), PAGE_DOWN(0x4E),
-    RIGHT_ARROW(0x4F), LEFT_ARROW(0x50), DOWN_ARROW(0x51), UP_ARROW(0x52);
+    RIGHT_ARROW(0x4F), LEFT_ARROW(0x50), DOWN_ARROW(0x51), UP_ARROW(0x52),
+    APPLICATION(0x65);
 
     companion object {
         fun fromChar(c: Char): Pair<HidKeyCode, Int>? {
             val mod = if (c.isUpperCase() || c in "!@#\$%^&*()_+{}|:\"<>?~") MODIFIER_LEFT_SHIFT else 0
             val key = when (c.lowercaseChar()) {
-                in 'a'..'z' -> values()[A.ordinal + (c.lowercaseChar() - 'a')]
+                in 'a'..'z' -> entries[A.ordinal + (c.lowercaseChar() - 'a')]
                 '1' -> NUM_1; '2' -> NUM_2; '3' -> NUM_3; '4' -> NUM_4; '5' -> NUM_5
                 '6' -> NUM_6; '7' -> NUM_7; '8' -> NUM_8; '9' -> NUM_9; '0' -> NUM_0
                 ' ' -> SPACE; '\n' -> ENTER; '\t' -> TAB
@@ -188,7 +189,9 @@ enum class ConsumerUsage(val code: Int) {
     BRIGHTNESS_UP(0x6F),
     BRIGHTNESS_DOWN(0x70),
     POWER(0x030),
+    SLEEP(0x032),
     INPUT_SELECT(0x060),
+    AC_SEARCH(0x221),
     AC_HOME(0x223),
     AC_BACK(0x224)
 }

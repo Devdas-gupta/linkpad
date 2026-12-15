@@ -27,8 +27,8 @@ class KeyboardViewModel @Inject constructor(
     private val profileRepo: HostProfileRepository
 ) : ViewModel() {
 
-    val preferences: StateFlow<AppPreferences?> = prefs.preferences
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val preferences: StateFlow<AppPreferences> = prefs.preferences
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppPreferences.DEFAULT)
 
     val effectiveTargetOs: StateFlow<String> =
         combine(prefs.preferences, profileRepo.state) { p, profilesState ->
@@ -39,7 +39,7 @@ class KeyboardViewModel @Inject constructor(
     val connectionState: StateFlow<ConnectionState> = controller.connectionState
 
     private sealed class KbAction {
-        data class Press(val code: HidKeyCode, val modifier: Int) : KbAction()
+        data class Press(val code: HidKeyCode, val modifier: Int, val isShortcut: Boolean = false) : KbAction()
         data class Type(val char: Char) : KbAction()
         data class Consumer(val usage: ConsumerUsage) : KbAction()
     }
@@ -52,7 +52,13 @@ class KeyboardViewModel @Inject constructor(
                 val sender = controller.reportSender
                 if (!sender.isReady()) return@collect
                 when (action) {
-                    is KbAction.Press -> sender.pressAndRelease(action.code, action.modifier)
+                    is KbAction.Press -> {
+                        if (action.isShortcut || action.modifier != 0) {
+                            sender.pressShortcut(action.code, action.modifier)
+                        } else {
+                            sender.pressAndRelease(action.code, action.modifier)
+                        }
+                    }
                     is KbAction.Type -> sender.typeChar(action.char)
                     is KbAction.Consumer -> sender.sendConsumerKey(action.usage)
                 }
@@ -61,7 +67,7 @@ class KeyboardViewModel @Inject constructor(
     }
 
     fun pressKey(code: HidKeyCode, modifier: Int = 0) {
-        queue.trySend(KbAction.Press(code, modifier))
+        queue.trySend(KbAction.Press(code, modifier, isShortcut = modifier != 0))
     }
 
     fun typeText(text: String) {
@@ -86,33 +92,27 @@ class KeyboardViewModel @Inject constructor(
         val key = if (shortcut.keyCode == 0) {
             HidKeyCode.NONE
         } else {
-            HidKeyCode.values().firstOrNull { it.code.toInt() and 0xFF == shortcut.keyCode }
+            HidKeyCode.entries.firstOrNull { it.code.toInt() and 0xFF == shortcut.keyCode }
                 ?: HidKeyCode.NONE
         }
-        queue.trySend(KbAction.Press(key, shortcut.modifiers))
+        queue.trySend(KbAction.Press(key, shortcut.modifiers, isShortcut = true))
     }
 
-    /** Persist the full shortcut list. */
-    fun saveCustomShortcuts(list: List<CustomShortcut>) {
-        viewModelScope.launch { prefs.setCustomShortcuts(list) }
-    }
-
-    /** Add a new shortcut (appended to existing list). */
+    /** Add a new shortcut atomically. */
     fun addCustomShortcut(shortcut: CustomShortcut) {
-        val current = preferences.value?.customShortcuts ?: emptyList()
-        saveCustomShortcuts(current + shortcut)
+        viewModelScope.launch { prefs.updateCustomShortcuts { it + shortcut } }
     }
 
-    /** Remove a shortcut by id. */
+    /** Remove a shortcut by id atomically. */
     fun removeCustomShortcut(id: String) {
-        val current = preferences.value?.customShortcuts ?: emptyList()
-        saveCustomShortcuts(current.filter { it.id != id })
+        viewModelScope.launch { prefs.updateCustomShortcuts { list -> list.filter { it.id != id } } }
     }
 
-    /** Replace a shortcut by id. */
+    /** Replace a shortcut by id atomically. */
     fun updateCustomShortcut(updated: CustomShortcut) {
-        val current = preferences.value?.customShortcuts ?: emptyList()
-        saveCustomShortcuts(current.map { if (it.id == updated.id) updated else it })
+        viewModelScope.launch {
+            prefs.updateCustomShortcuts { list -> list.map { if (it.id == updated.id) updated else it } }
+        }
     }
 
     override fun onCleared() {

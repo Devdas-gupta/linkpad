@@ -12,7 +12,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +38,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,57 +46,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.btremote.app.ui.theme.GlowCyan
-import com.btremote.app.ui.theme.GlowPink
-import com.btremote.app.ui.theme.GlowPrimary
-import com.btremote.app.ui.theme.NeonGreen
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.btremote.app.ui.components.rememberHapticTrigger
+import com.btremote.app.ui.components.synthPressable
+import com.btremote.app.ui.theme.SynthPalette
+import com.btremote.app.ui.theme.synth
 
 private data class OnboardPage(
     val icon: ImageVector,
-    val iconColor: Color,
+    val accentSelector: (SynthPalette) -> Color,
     val title: String,
     val subtitle: String,
     val detail: String
-)
-
-private val pages = listOf(
-    OnboardPage(
-        icon = Icons.Outlined.PlayCircleOutline,
-        iconColor = GlowPrimary,
-        title = "Welcome to Linkpad",
-        subtitle = "Your phone, your remote",
-        detail = "Turn your Android into a wireless keyboard, mouse, and media remote for any Bluetooth device — no extra software needed."
-    ),
-    OnboardPage(
-        icon = Icons.Outlined.Lock,
-        iconColor = GlowCyan,
-        title = "Bluetooth Permissions",
-        subtitle = "One-time setup",
-        detail = "Linkpad needs Bluetooth access to connect to your devices. Tap \"Grant\" on the next dialog — permissions are used only for Bluetooth HID control."
-    ),
-    OnboardPage(
-        icon = Icons.Outlined.Bluetooth,
-        iconColor = GlowPink,
-        title = "Pair Your First Device",
-        subtitle = "Mac · PC · iPad · TV",
-        detail = "Open the Connect tab, tap Scan, and select your device. It will appear as \"Linkpad\" in your Bluetooth settings. Accept the pairing — done!"
-    ),
-    OnboardPage(
-        icon = Icons.Outlined.Check,
-        iconColor = NeonGreen,
-        title = "You're All Set",
-        subtitle = "Start controlling",
-        detail = "Use the Touchpad, Keyboard, Air Mouse, Media, or TV Remote tabs. Swipe between them anytime. Enjoy!"
-    )
 )
 
 @Composable
@@ -106,42 +72,67 @@ fun OnboardingScreen(
     onFinish: () -> Unit,
     viewModel: OnboardingViewModel = hiltViewModel()
 ) {
-    val haptic = LocalHapticFeedback.current
+    val palette = MaterialTheme.synth
+    val triggerHaptic = rememberHapticTrigger()
     val finish = {
         viewModel.complete()
         onFinish()
     }
 
+    val pages = remember {
+        listOf(
+            OnboardPage(
+                icon = Icons.Outlined.PlayCircleOutline,
+                accentSelector = { it.violet },
+                title = "Welcome to Linkpad",
+                subtitle = "Your phone, your remote",
+                detail = "Turn your Android into a wireless trackpad with 3 & 4-finger Mac gestures, keyboard, Steam Deck controller, Air Mouse, and TV remote."
+            ),
+            OnboardPage(
+                icon = Icons.Outlined.Lock,
+                accentSelector = { it.cyan },
+                title = "Bluetooth Permissions",
+                subtitle = "One-time setup",
+                detail = "Linkpad needs Bluetooth access to connect to your devices. Permissions stay strictly offline on your device for HID control."
+            ),
+            OnboardPage(
+                icon = Icons.Outlined.Bluetooth,
+                accentSelector = { it.pink },
+                title = "Pair Your Host",
+                subtitle = "Mac · PC · Steam Deck · iPad · TV",
+                detail = "Open the Connect tab, tap Scan, and pick your device. Accept the pairing as \"Linkpad\" — no companion software needed."
+            ),
+            OnboardPage(
+                icon = Icons.Outlined.Check,
+                accentSelector = { it.green },
+                title = "You're All Set",
+                subtitle = "Start controlling",
+                detail = "Switch profiles anytime from the top bar. Customize 3 & 4-finger gestures, Deck shortcuts, and Air Mouse in Settings."
+            )
+        )
+    }
+
     var page by remember { mutableIntStateOf(0) }
     val current = pages[page.coerceIn(pages.indices)]
-    val isLast  = page >= pages.lastIndex
-
-    // UI-59 — Track drag for swipe gesture navigation
+    val currentColor = current.accentSelector(palette)
+    val isLast = page >= pages.lastIndex
     var dragAccumX by remember { mutableFloatStateOf(0f) }
-
-    val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val bgColors = if (isLight) {
-        listOf(Color(0xFFF4F7FC), Color(0xFFE8EEFA))
-    } else {
-        listOf(Color(0xFF0A0418), Color(0xFF04040F))
-    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(bgColors))
-            // UI-59 — Swipe left/right to navigate onboarding pages
+            .background(Brush.verticalGradient(listOf(palette.onboardingTop, palette.onboardingBottom)))
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
                         when {
                             dragAccumX < -80f && page < pages.lastIndex -> {
                                 page++
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                triggerHaptic(HapticFeedbackType.LongPress)
                             }
                             dragAccumX > 80f && page > 0 -> {
                                 page--
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                triggerHaptic(HapticFeedbackType.LongPress)
                             }
                         }
                         dragAccumX = 0f
@@ -151,7 +142,6 @@ fun OnboardingScreen(
                 )
             }
     ) {
-        // Skip button top-right
         TextButton(
             onClick = finish,
             modifier = Modifier
@@ -177,19 +167,19 @@ fun OnboardingScreen(
                 transitionSpec = {
                     if (targetState > initialState)
                         (slideInHorizontally { it } + fadeIn(tween(300))) togetherWith
-                        (slideOutHorizontally { -it } + fadeOut(tween(200)))
+                            (slideOutHorizontally { -it } + fadeOut(tween(200)))
                     else
                         (slideInHorizontally { -it } + fadeIn(tween(300))) togetherWith
-                        (slideOutHorizontally { it } + fadeOut(tween(200)))
+                            (slideOutHorizontally { it } + fadeOut(tween(200)))
                 },
                 label = "onboardContent"
             ) { p ->
                 val pg = pages[p.coerceIn(pages.indices)]
+                val pgColor = pg.accentSelector(palette)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(24.dp)
                 ) {
-                    // Icon glow orb
                     Box(
                         modifier = Modifier
                             .size(120.dp)
@@ -197,15 +187,15 @@ fun OnboardingScreen(
                             .background(
                                 Brush.radialGradient(
                                     listOf(
-                                        pg.iconColor.copy(alpha = 0.30f),
-                                        pg.iconColor.copy(alpha = 0.06f)
+                                        pgColor.copy(alpha = 0.28f),
+                                        pgColor.copy(alpha = 0.06f)
                                     )
                                 )
                             )
-                            .border(1.dp, pg.iconColor.copy(alpha = 0.4f), CircleShape),
+                            .border(1.dp, pgColor.copy(alpha = 0.42f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(pg.icon, null, tint = pg.iconColor, modifier = Modifier.size(52.dp))
+                        Icon(pg.icon, null, tint = pgColor, modifier = Modifier.size(52.dp))
                     }
 
                     Column(
@@ -215,7 +205,7 @@ fun OnboardingScreen(
                         Text(
                             pg.subtitle.uppercase(),
                             style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.sp),
-                            color = pg.iconColor.copy(alpha = 0.8f)
+                            color = pgColor.copy(alpha = 0.85f)
                         )
                         Text(
                             pg.title,
@@ -237,17 +227,15 @@ fun OnboardingScreen(
 
             Spacer(Modifier.weight(1f))
 
-            // UI-60 — Page dots with animateDpAsState for smooth width transition
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pages.indices.forEach { i ->
-                    // UI-60 — Animate dot width and color changes
                     val dotWidth by animateDpAsState(
                         targetValue = if (i == page) 24.dp else 8.dp,
                         animationSpec = tween(300),
                         label = "dotWidth$i"
                     )
                     val dotColor by animateColorAsState(
-                        targetValue = if (i == page) pages[i].iconColor
+                        targetValue = if (i == page) pages[i].accentSelector(palette)
                         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f),
                         animationSpec = tween(300),
                         label = "dotColor$i"
@@ -263,33 +251,20 @@ fun OnboardingScreen(
 
             Spacer(Modifier.height(32.dp))
 
-            // Next / Get Started button
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
+                    .synthPressable(onClick = {
+                        if (page >= pages.lastIndex) finish()
+                        else page++
+                    })
                     .clip(RoundedCornerShape(18.dp))
                     .background(
                         Brush.horizontalGradient(
-                            if (isLight) {
-                                listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
-                                )
-                            } else {
-                                listOf(current.iconColor, current.iconColor.copy(alpha = 0.65f))
-                            }
+                            listOf(currentColor, currentColor.copy(alpha = 0.72f))
                         )
-                    )
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = {
-                            if (page >= pages.lastIndex) finish()
-                            else {
-                                page++
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
-                        })
-                    },
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(

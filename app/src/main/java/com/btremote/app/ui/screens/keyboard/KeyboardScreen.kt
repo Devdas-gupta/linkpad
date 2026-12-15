@@ -6,7 +6,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,15 +43,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -60,7 +59,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.btremote.app.bluetooth.HidKeyCode
@@ -69,28 +67,31 @@ import com.btremote.app.bluetooth.MODIFIER_LEFT_CTRL
 import com.btremote.app.bluetooth.MODIFIER_LEFT_GUI
 import com.btremote.app.bluetooth.MODIFIER_LEFT_SHIFT
 import com.btremote.app.data.CustomShortcut
+import com.btremote.app.ui.components.synthPressable
+import com.btremote.app.ui.theme.synth
 
-private const val SENTINEL = "​" // zero-width space anchor
+private const val SENTINEL = "\u200B" // zero-width space anchor
 
 @Composable
 fun KeyboardScreen(
     modifier: Modifier = Modifier,
     viewModel: KeyboardViewModel = hiltViewModel()
 ) {
-    val prefs            by viewModel.preferences.collectAsStateWithLifecycle()
-    val showShortcutsWin = prefs?.showShortcutsWin ?: false
-    val showShortcutsMac = prefs?.showShortcutsMac ?: false
-    val showFKeys        = prefs?.showFKeys ?: false
-    val showArrows       = prefs?.showArrows ?: false
-    val showEdit         = prefs?.showEdit ?: false
-    val showCustomShortcuts = prefs?.showCustomShortcuts ?: true
-    val targetOs         by viewModel.effectiveTargetOs.collectAsStateWithLifecycle()
-    val context          = LocalContext.current
-    val customShortcuts  = prefs?.customShortcuts ?: emptyList()
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val showShortcutsWin = prefs.showShortcutsWin
+    val showShortcutsMac = prefs.showShortcutsMac
+    val showShortcutsDeck = prefs.showShortcutsDeck
+    val showFKeys = prefs.showFKeys
+    val showArrows = prefs.showArrows
+    val showEdit = prefs.showEdit
+    val showCustomShortcuts = prefs.showCustomShortcuts
+    val targetOs by viewModel.effectiveTargetOs.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val customShortcuts = prefs.customShortcuts
+    val palette = MaterialTheme.synth
 
-    // Custom shortcut editor state
-    var showEditor       by remember { mutableStateOf(false) }
-    var editingShortcut  by remember { mutableStateOf<CustomShortcut?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+    var editingShortcut by remember { mutableStateOf<CustomShortcut?>(null) }
 
     Column(
         modifier = modifier
@@ -99,14 +100,13 @@ fun KeyboardScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Direct-input-mode banner
-        if (prefs?.directInputMode == true) {
+        if (prefs.directInputMode) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .background(palette.cyan.copy(alpha = 0.12f))
+                    .border(1.dp, palette.cyan.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -114,13 +114,13 @@ fun KeyboardScreen(
                 Icon(
                     Icons.Outlined.Keyboard,
                     null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = palette.cyan,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    "Direct Input Mode — every keystroke is sent immediately as raw HID",
+                    "Direct Input Mode active — hardware keyboard keys forward directly as raw HID",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = palette.cyan
                 )
             }
         }
@@ -128,18 +128,21 @@ fun KeyboardScreen(
         LiveTypingField(viewModel, context)
 
         if (showCustomShortcuts) {
-            // ── MY SHORTCUTS — always visible if enabled; shows empty + add chip if none yet ──
             SectionLabel("MY SHORTCUTS")
             CustomShortcutRow(
                 shortcuts = customShortcuts,
-                targetOs  = targetOs,
-                onFire    = { viewModel.pressCustomShortcut(it) },
-                onAdd     = { editingShortcut = null; showEditor = true },
-                onEdit    = { editingShortcut = it;  showEditor = true },
-                onDelete  = { viewModel.removeCustomShortcut(it.id) }
+                targetOs = targetOs,
+                onFire = { viewModel.pressCustomShortcut(it) },
+                onAdd = { editingShortcut = null; showEditor = true },
+                onEdit = { editingShortcut = it; showEditor = true },
+                onDelete = { viewModel.removeCustomShortcut(it.id) }
             )
         }
 
+        if (showShortcutsDeck || targetOs == "steamdeck") {
+            SectionLabel("STEAM DECK SHORTCUTS")
+            SteamDeckShortcuts(viewModel)
+        }
         if (showShortcutsWin) {
             SectionLabel("WINDOWS SHORTCUTS")
             ShortcutChips(viewModel, "windows")
@@ -162,11 +165,10 @@ fun KeyboardScreen(
         }
     }
 
-    // Custom shortcut editor dialog
     if (showEditor) {
         CustomShortcutEditorDialog(
-            existing  = editingShortcut,
-            onSave    = { sc ->
+            existing = editingShortcut,
+            onSave = { sc ->
                 if (editingShortcut == null) viewModel.addCustomShortcut(sc)
                 else viewModel.updateCustomShortcut(sc)
                 showEditor = false
@@ -185,7 +187,7 @@ private fun LiveTypingField(viewModel: KeyboardViewModel, context: Context) {
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     var value by remember { mutableStateOf(TextFieldValue(SENTINEL, androidx.compose.ui.text.TextRange(SENTINEL.length))) }
-    var prev  by remember { mutableStateOf(SENTINEL) }
+    var prev by remember { mutableStateOf(SENTINEL) }
     var hasFocus by remember { mutableStateOf(false) }
 
     fun clearLocal() {
@@ -209,13 +211,12 @@ private fun LiveTypingField(viewModel: KeyboardViewModel, context: Context) {
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Text input box
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(120.dp)
+                .heightIn(min = 96.dp, max = 140.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(MaterialTheme.colorScheme.surface)
                 .border(
@@ -228,9 +229,9 @@ private fun LiveTypingField(viewModel: KeyboardViewModel, context: Context) {
         ) {
             if (!hasFocus && prev == SENTINEL) {
                 Text(
-                    "Tap the keyboard button to start typing…",
+                    "Tap KEYBOARD below to type live to host…",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                 )
             }
             BasicTextField(
@@ -256,13 +257,13 @@ private fun LiveTypingField(viewModel: KeyboardViewModel, context: Context) {
                     while (common < min && oldClean[common] == newClean[common]) common++
 
                     val deletions = oldClean.length - common
-                    val toType   = newClean.substring(common)
+                    val toType = newClean.substring(common)
 
                     repeat(deletions) { viewModel.pressKey(HidKeyCode.BACKSPACE) }
                     for (c in toType) viewModel.typeChar(c)
 
                     value = new
-                    prev  = newText
+                    prev = newText
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -272,8 +273,10 @@ private fun LiveTypingField(viewModel: KeyboardViewModel, context: Context) {
                         if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (ev.key) {
                             Key.Enter, Key.NumPadEnter -> { viewModel.pressKey(HidKeyCode.ENTER); true }
-                            Key.Tab          -> { viewModel.pressKey(HidKeyCode.TAB); true }
-                            Key.DirectionUp  -> { viewModel.pressKey(HidKeyCode.UP_ARROW); true }
+                            Key.Tab -> { viewModel.pressKey(HidKeyCode.TAB); true }
+                            Key.Escape -> { viewModel.pressKey(HidKeyCode.ESCAPE); true }
+                            Key.Delete -> { viewModel.pressKey(HidKeyCode.DELETE); true }
+                            Key.DirectionUp -> { viewModel.pressKey(HidKeyCode.UP_ARROW); true }
                             Key.DirectionDown -> { viewModel.pressKey(HidKeyCode.DOWN_ARROW); true }
                             Key.DirectionLeft -> { viewModel.pressKey(HidKeyCode.LEFT_ARROW); true }
                             Key.DirectionRight -> { viewModel.pressKey(HidKeyCode.RIGHT_ARROW); true }
@@ -283,11 +286,13 @@ private fun LiveTypingField(viewModel: KeyboardViewModel, context: Context) {
                             }
                         }
                     },
-                singleLine = true,
+                singleLine = false,
+                maxLines = 4,
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 textStyle = TextStyle(
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = MaterialTheme.typography.bodyLarge.fontSize
+                    fontSize = MaterialTheme.typography.bodyLarge.fontSize,
+                    lineHeight = MaterialTheme.typography.bodyLarge.lineHeight
                 ),
                 keyboardOptions = KeyboardOptions(
                     autoCorrect = false,
@@ -297,7 +302,6 @@ private fun LiveTypingField(viewModel: KeyboardViewModel, context: Context) {
             )
         }
 
-        // Action pills row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -318,7 +322,7 @@ private fun LiveTypingField(viewModel: KeyboardViewModel, context: Context) {
             ActionPill(
                 icon = if (hasFocus) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard,
                 label = if (hasFocus) "HIDE" else "KEYBOARD",
-                modifier = Modifier.weight(1.2f),
+                modifier = Modifier.weight(1.25f),
                 primary = !hasFocus,
                 onClick = { if (hasFocus) hideKb() else showKb() }
             )
@@ -332,21 +336,21 @@ private fun LiveTypingField(viewModel: KeyboardViewModel, context: Context) {
 
 @Composable
 private fun ActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     onClick: () -> Unit
 ) {
     val bg = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
-    val fg = if (primary) Color.White else MaterialTheme.colorScheme.onSurface
+    val fg = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     Row(
         modifier = modifier
             .height(46.dp)
+            .synthPressable(onClick = onClick)
             .clip(RoundedCornerShape(50))
             .background(bg)
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(50))
-            .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -368,24 +372,69 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun ShortcutChips(viewModel: KeyboardViewModel, targetOs: String) {
-    val isMac      = targetOs == "mac"
-    val primaryMod = if (isMac) MODIFIER_LEFT_GUI else MODIFIER_LEFT_CTRL
-    val modLabel   = if (isMac) "⌘" else "Ctrl"
+private fun SteamDeckShortcuts(viewModel: KeyboardViewModel) {
     val items = listOf(
-        "Esc"         to { viewModel.pressKey(HidKeyCode.ESCAPE) },
-        "Tab"         to { viewModel.pressKey(HidKeyCode.TAB) },
-        "Enter"       to { viewModel.pressKey(HidKeyCode.ENTER) },
-        "Caps Lock"   to { viewModel.pressKey(HidKeyCode.CAPS_LOCK) },
+        "STEAM" to { viewModel.pressKey(HidKeyCode.NUM_1, MODIFIER_LEFT_CTRL) },
+        "••• QAM" to { viewModel.pressKey(HidKeyCode.NUM_2, MODIFIER_LEFT_CTRL) },
+        "Overlay" to { viewModel.pressKey(HidKeyCode.TAB, MODIFIER_LEFT_SHIFT) },
+        "Shot F12" to { viewModel.pressKey(HidKeyCode.F12) },
+        "Full" to { viewModel.pressKey(HidKeyCode.ENTER, MODIFIER_LEFT_ALT) },
+        "KRunner" to { viewModel.pressKey(HidKeyCode.SPACE, MODIFIER_LEFT_ALT) },
+        "Overview" to { viewModel.pressKey(HidKeyCode.W, MODIFIER_LEFT_GUI) },
+        "Desktop" to { viewModel.pressKey(HidKeyCode.D, MODIFIER_LEFT_GUI) },
+        "Term Copy" to { viewModel.pressKey(HidKeyCode.C, MODIFIER_LEFT_CTRL or MODIFIER_LEFT_SHIFT) },
+        "Term Paste" to { viewModel.pressKey(HidKeyCode.V, MODIFIER_LEFT_CTRL or MODIFIER_LEFT_SHIFT) },
+        "L1" to { viewModel.pressKey(HidKeyCode.NUM_4, MODIFIER_LEFT_CTRL) },
+        "R1" to { viewModel.pressKey(HidKeyCode.NUM_5, MODIFIER_LEFT_CTRL) },
+        "Menu" to { viewModel.pressKey(HidKeyCode.F10, MODIFIER_LEFT_SHIFT) },
+        "Esc" to { viewModel.pressKey(HidKeyCode.ESCAPE) }
+    )
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(items) { (label, action) -> Chip(label, onClick = action) }
+    }
+}
+
+@Composable
+private fun ShortcutChips(viewModel: KeyboardViewModel, targetOs: String) {
+    val isMac = targetOs == "mac"
+    val primaryMod = if (isMac) MODIFIER_LEFT_GUI else MODIFIER_LEFT_CTRL
+    val modLabel = if (isMac) "⌘" else "Ctrl"
+    val baseItems = listOf(
+        "Esc" to { viewModel.pressKey(HidKeyCode.ESCAPE) },
+        "Tab" to { viewModel.pressKey(HidKeyCode.TAB) },
+        "Enter" to { viewModel.pressKey(HidKeyCode.ENTER) },
+        "Caps Lock" to { viewModel.pressKey(HidKeyCode.CAPS_LOCK) },
         "$modLabel+C" to { viewModel.pressKey(HidKeyCode.C, primaryMod) },
         "$modLabel+V" to { viewModel.pressKey(HidKeyCode.V, primaryMod) },
         "$modLabel+X" to { viewModel.pressKey(HidKeyCode.X, primaryMod) },
         "$modLabel+Z" to { viewModel.pressKey(HidKeyCode.Z, primaryMod) },
-        "$modLabel+A" to { viewModel.pressKey(HidKeyCode.A, primaryMod) },
-        "Alt+Tab"     to { viewModel.pressKey(HidKeyCode.TAB, MODIFIER_LEFT_ALT) },
-        (if (isMac) "⌘" else "Win") to { viewModel.pressKey(HidKeyCode.NONE, MODIFIER_LEFT_GUI) },
-        "Shift"       to { viewModel.pressKey(HidKeyCode.NONE, MODIFIER_LEFT_SHIFT) }
+        "$modLabel+A" to { viewModel.pressKey(HidKeyCode.A, primaryMod) }
     )
+    val osItems = if (isMac) {
+        listOf(
+            "Spotlight" to { viewModel.pressKey(HidKeyCode.SPACE, MODIFIER_LEFT_GUI) },
+            "Mission Ctrl" to { viewModel.pressKey(HidKeyCode.UP_ARROW, MODIFIER_LEFT_CTRL) },
+            "Exposé" to { viewModel.pressKey(HidKeyCode.DOWN_ARROW, MODIFIER_LEFT_CTRL) },
+            "Space ←" to { viewModel.pressKey(HidKeyCode.LEFT_ARROW, MODIFIER_LEFT_CTRL) },
+            "Space →" to { viewModel.pressKey(HidKeyCode.RIGHT_ARROW, MODIFIER_LEFT_CTRL) },
+            "⌘+Tab" to { viewModel.pressKey(HidKeyCode.TAB, MODIFIER_LEFT_GUI) },
+            "⌘+Q" to { viewModel.pressKey(HidKeyCode.Q, MODIFIER_LEFT_GUI) },
+            "⌘+W" to { viewModel.pressKey(HidKeyCode.W, MODIFIER_LEFT_GUI) },
+            "Shot" to { viewModel.pressKey(HidKeyCode.NUM_4, MODIFIER_LEFT_GUI or MODIFIER_LEFT_SHIFT) },
+            "⌘" to { viewModel.pressKey(HidKeyCode.NONE, MODIFIER_LEFT_GUI) }
+        )
+    } else {
+        listOf(
+            "Task View" to { viewModel.pressKey(HidKeyCode.TAB, MODIFIER_LEFT_GUI) },
+            "Desktop" to { viewModel.pressKey(HidKeyCode.D, MODIFIER_LEFT_GUI) },
+            "Alt+Tab" to { viewModel.pressKey(HidKeyCode.TAB, MODIFIER_LEFT_ALT) },
+            "Alt+F4" to { viewModel.pressKey(HidKeyCode.F4, MODIFIER_LEFT_ALT) },
+            "Task Mgr" to { viewModel.pressKey(HidKeyCode.ESCAPE, MODIFIER_LEFT_CTRL or MODIFIER_LEFT_SHIFT) },
+            "Snip" to { viewModel.pressKey(HidKeyCode.S, MODIFIER_LEFT_GUI or MODIFIER_LEFT_SHIFT) },
+            "Win" to { viewModel.pressKey(HidKeyCode.NONE, MODIFIER_LEFT_GUI) }
+        )
+    }
+    val items = baseItems + osItems
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(items) { (label, action) -> Chip(label, onClick = action) }
     }
@@ -394,8 +443,8 @@ private fun ShortcutChips(viewModel: KeyboardViewModel, targetOs: String) {
 @Composable
 private fun FKeyChips(viewModel: KeyboardViewModel) {
     val keys = listOf(
-        "F1" to HidKeyCode.F1,  "F2" to HidKeyCode.F2,  "F3"  to HidKeyCode.F3,  "F4"  to HidKeyCode.F4,
-        "F5" to HidKeyCode.F5,  "F6" to HidKeyCode.F6,  "F7"  to HidKeyCode.F7,  "F8"  to HidKeyCode.F8,
+        "F1" to HidKeyCode.F1, "F2" to HidKeyCode.F2, "F3" to HidKeyCode.F3, "F4" to HidKeyCode.F4,
+        "F5" to HidKeyCode.F5, "F6" to HidKeyCode.F6, "F7" to HidKeyCode.F7, "F8" to HidKeyCode.F8,
         "F9" to HidKeyCode.F9, "F10" to HidKeyCode.F10, "F11" to HidKeyCode.F11, "F12" to HidKeyCode.F12
     )
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -445,37 +494,28 @@ private fun Chip(
     var pressed by remember { mutableStateOf(false) }
     val bg by animateColorAsState(
         targetValue = if (pressed) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                      else MaterialTheme.colorScheme.surface,
+        else MaterialTheme.colorScheme.surface,
         animationSpec = tween(80),
         label = "chipBg"
     )
     val textColor by animateColorAsState(
         targetValue = if (pressed) MaterialTheme.colorScheme.primary
-                      else MaterialTheme.colorScheme.onSurface,
+        else MaterialTheme.colorScheme.onSurface,
         animationSpec = tween(80),
         label = "chipFg"
     )
     Box(
         modifier = modifier
             .height(50.dp)
+            .synthPressable(onPressedChange = { pressed = it }, onClick = onClick)
             .clip(RoundedCornerShape(50))
             .background(bg)
             .border(
                 width = 1.dp,
-                color = if (pressed) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                        else MaterialTheme.colorScheme.outline,
+                color = if (pressed) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                else MaterialTheme.colorScheme.outline,
                 shape = RoundedCornerShape(50)
             )
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        pressed = true
-                        tryAwaitRelease()
-                        pressed = false
-                    },
-                    onTap = { onClick() }
-                )
-            }
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {

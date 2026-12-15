@@ -2,7 +2,6 @@ package com.btremote.app.ui.screens.settings
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -10,39 +9,52 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Brightness6
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Mouse
-import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -53,26 +65,34 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.btremote.app.bluetooth.ConnectionState
+import com.btremote.app.bluetooth.deviceName
 import com.btremote.app.data.AppPreferences
 import com.btremote.app.data.HostProfile
 import com.btremote.app.data.HostProfilesState
+import com.btremote.app.ui.theme.synth
 
 private const val GITHUB_URL = "https://github.com/Devdas-gupta/linkpad"
 private const val DEVELOPER_NAME = "Devdas Kumar"
@@ -86,6 +106,14 @@ private val tabs = listOf(
     "About" to Icons.Outlined.Info
 )
 
+private val OsOptions = listOf(
+    "Auto" to "auto",
+    "Mac" to "mac",
+    "Win" to "windows",
+    "Linux" to "linux",
+    "Steam Deck" to "steamdeck"
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -94,7 +122,7 @@ fun SettingsScreen(
 ) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val profilesState by viewModel.profilesState.collectAsStateWithLifecycle()
-    var selected by remember { mutableStateOf(0) }
+    var selected by remember { mutableIntStateOf(0) }
 
     Column(modifier = modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
         ScrollableTabRow(
@@ -114,17 +142,16 @@ fun SettingsScreen(
                 )
             }
         }
-        val current = prefs
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             AnimatedContent(
                 targetState = selected,
                 transitionSpec = {
                     if (targetState > initialState) {
                         (slideInHorizontally { it } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally { -it } + fadeOut(tween(180)))
+                            (slideOutHorizontally { -it } + fadeOut(tween(180)))
                     } else {
                         (slideInHorizontally { -it } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally { it } + fadeOut(tween(180)))
+                            (slideOutHorizontally { it } + fadeOut(tween(180)))
                     }
                 },
                 label = "settingsTabContent"
@@ -133,15 +160,15 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(top = 4.dp, bottom = 24.dp)
+                        .padding(top = 4.dp, bottom = 28.dp)
                 ) {
                     when (sel) {
-                        0 -> if (current != null) ControlsTab(current, viewModel)
-                        1 -> if (current != null) MouseTab(current, viewModel)
-                        2 -> if (current != null) KeyboardTab(current, viewModel)
+                        0 -> ControlsTab(prefs, viewModel)
+                        1 -> MouseTab(prefs, viewModel)
+                        2 -> KeyboardTab(prefs, viewModel)
                         3 -> ProfilesTab(profilesState, viewModel)
-                        4 -> if (current != null) DisplayTab(current, viewModel)
-                        5 -> AboutTab()
+                        4 -> DisplayTab(prefs, viewModel)
+                        5 -> AboutTab(viewModel)
                     }
                 }
             }
@@ -161,9 +188,22 @@ private fun ControlsTab(p: AppPreferences, vm: SettingsViewModel) {
     SettingRow(icon = Icons.Outlined.Tune, title = "Show macOS shortcuts",
         trailing = { Toggle(p.showShortcutsMac, vm::setShowShortcutsMac) })
     DividerThin()
+    SettingRow(icon = Icons.Outlined.SportsEsports, title = "Show Steam Deck shortcuts",
+        subtitle = "STEAM, Quick Access, Overlay, KRunner, Term Copy/Paste",
+        trailing = { Toggle(p.showShortcutsDeck, vm::setShowShortcutsDeck) })
+    DividerThin()
     SettingRow(icon = Icons.Outlined.Tune, title = "Show Android nav buttons",
         subtitle = "Back, Home, Recents row in Touchpad tab",
         trailing = { Toggle(p.showAndroidNavButtons, vm::setShowAndroidNavButtons) })
+
+    SectionLabel("REMOTE TAB DEFAULT")
+    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        SegmentedRow(
+            options = listOf("Auto (Profile)" to "auto", "TV" to "tv", "Steam Deck" to "deck"),
+            selectedValue = p.remoteMode,
+            onSelect = vm::setRemoteMode
+        )
+    }
 
     SectionLabel("VOLUME BUTTONS")
     VolumeButtonOptions(
@@ -180,6 +220,74 @@ private fun MouseTab(p: AppPreferences, vm: SettingsViewModel) {
     DividerThin()
     SliderSetting(icon = Icons.Outlined.Mouse, title = "Scroll speed",
         value = p.scrollSpeed, range = 1..10, onChange = vm::setScrollSpeed)
+    DividerThin()
+    SettingRow(icon = Icons.Outlined.Mouse, title = "Pointer acceleration",
+        subtitle = "Precision at slow speed, faster flicks across wide screens",
+        trailing = { Toggle(p.pointerAcceleration, vm::setPointerAcceleration) })
+
+    SectionLabel("MAC & MULTI-FINGER GESTURES")
+    SettingRow(icon = Icons.Outlined.Gesture, title = "Natural scrolling",
+        subtitle = "Content follows finger movement (macOS trackpad feel)",
+        trailing = { Toggle(p.naturalScrolling, vm::setNaturalScrolling) })
+    DividerThin()
+    SettingRow(icon = Icons.Outlined.Gesture, title = "2-finger pinch to zoom",
+        subtitle = "Pinch / spread sends Zoom Out / Zoom In",
+        trailing = { Toggle(p.pinchToZoomEnabled, vm::setPinchToZoomEnabled) })
+    DividerThin()
+    SettingRow(icon = Icons.Outlined.Gesture, title = "3-finger & 4-finger gestures",
+        subtitle = "Mission Control, Exposé, Spaces, Spotlight, Launchpad, Deck",
+        trailing = { Toggle(p.multiFingerGesturesEnabled, vm::setMultiFingerGesturesEnabled) })
+    if (p.multiFingerGesturesEnabled) {
+        DividerThin()
+        SettingRow(icon = Icons.Outlined.Gesture, title = "3-finger drag (Mac style)",
+            subtitle = "Drag windows/selections with 3 fingers instead of 3-finger swipes",
+            trailing = { Toggle(p.threeFingerDragEnabled, vm::setThreeFingerDragEnabled) })
+        DividerThin()
+        SettingRow(icon = Icons.Outlined.Gesture, title = "Natural swipe direction",
+            subtitle = "Matches macOS Trackpad space & app-switch direction",
+            trailing = { Toggle(p.naturalGestureSwipes, vm::setNaturalGestureSwipes) })
+
+        SectionLabel("3-FINGER TAP ACTION")
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            PillChoiceRow(
+                options = listOf(
+                    "Middle Click" to "middle_click",
+                    "Look Up" to "lookup",
+                    "Mission Ctrl" to "mission_control",
+                    "Off" to "disabled"
+                ),
+                selectedValue = p.threeFingerTapAction,
+                onSelect = vm::setThreeFingerTapAction
+            )
+        }
+
+        SectionLabel("4-FINGER TAP ACTION")
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            PillChoiceRow(
+                options = listOf(
+                    "Spotlight / Menu" to "spotlight",
+                    "Screenshot" to "screenshot",
+                    "Desktop" to "show_desktop",
+                    "Off" to "disabled"
+                ),
+                selectedValue = p.fourFingerTapAction,
+                onSelect = vm::setFourFingerTapAction
+            )
+        }
+
+        SectionLabel("4-FINGER SWIPE LEFT / RIGHT")
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            PillChoiceRow(
+                options = listOf(
+                    "App Switch" to "app_switch",
+                    "Browser Back/Fwd" to "browser_nav",
+                    "Spaces" to "spaces"
+                ),
+                selectedValue = p.fourFingerHorizontalAction,
+                onSelect = vm::setFourFingerHorizontalAction
+            )
+        }
+    }
 
     SectionLabel("BUTTON LAYOUT")
     Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -217,7 +325,6 @@ private fun MouseTab(p: AppPreferences, vm: SettingsViewModel) {
     SettingRow(icon = Icons.Outlined.Mouse, title = "Reverse direction",
         subtitle = "Invert tilt for natural feel",
         trailing = { Toggle(p.airMouseInvert, vm::setAirMouseInvert) })
-    // Only show game mode toggle if the device has the required sensor
     if (vm.isGameModeAvailable()) {
         DividerThin()
         SettingRow(icon = Icons.Outlined.Mouse, title = "Game mode (no drift)",
@@ -249,8 +356,8 @@ private fun KeyboardTab(p: AppPreferences, vm: SettingsViewModel) {
         modifier = Modifier.padding(start = 16.dp)
     )
     Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        SegmentedRow(
-            options = listOf("Auto" to "auto", "Mac" to "mac", "Win" to "windows", "Linux" to "linux"),
+        PillChoiceRow(
+            options = OsOptions,
             selectedValue = p.targetOs,
             onSelect = vm::setTargetOs
         )
@@ -258,7 +365,7 @@ private fun KeyboardTab(p: AppPreferences, vm: SettingsViewModel) {
 
     SectionLabel("INPUT")
     SettingRow(icon = Icons.Outlined.Keyboard, title = "Direct input mode",
-        subtitle = "Send physical keys as HID",
+        subtitle = "Forward hardware keyboard presses as raw HID",
         trailing = { Toggle(p.directInputMode, vm::setDirectInputMode) })
 
     SectionLabel("KEYBOARD SECTIONS")
@@ -280,21 +387,33 @@ private fun KeyboardTab(p: AppPreferences, vm: SettingsViewModel) {
 }
 
 @Composable
-private fun ProfilesTab(state: HostProfilesState?, vm: SettingsViewModel) {
+private fun ProfilesTab(state: HostProfilesState, vm: SettingsViewModel) {
     SectionLabel("ACTIVE PROFILE")
     Text(
-        "Switch profile to remember a different host (Mac / PC / iPad / TV). Each profile keeps its own target OS and last device for one-tap reconnect.",
+        "Switch profile to remember a different host (Mac / PC / Steam Deck / iPad / TV). Each profile keeps its own target OS and last device for one-tap reconnect.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
     )
 
-    val s = state ?: return
-    s.profiles.forEach { profile ->
+    val hasDeckProfile = state.profiles.any { it.targetOs == "steamdeck" }
+    if (!hasDeckProfile) {
+        OutlinedButton(
+            onClick = { vm.addProfile("Steam Deck", "steamdeck") },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Icon(Icons.Outlined.SportsEsports, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("QUICK ADD STEAM DECK PROFILE", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+
+    state.profiles.forEach { profile ->
         ProfileRow(
             profile = profile,
-            isActive = profile.id == s.activeId,
-            canDelete = s.profiles.size > 1,
+            isActive = profile.id == state.activeId,
+            canDelete = state.profiles.size > 1,
             onSelect = { vm.setActiveProfile(profile.id) },
             onRename = { vm.renameProfile(profile.id, it) },
             onSetOs = { vm.setProfileTargetOs(profile.id, it) },
@@ -328,11 +447,10 @@ private fun ProfileRow(
             Box(
                 modifier = Modifier
                     .size(10.dp)
-                    .padding(end = 0.dp)
                     .background(
                         color = if (isActive) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.outline,
-                        shape = androidx.compose.foundation.shape.CircleShape
+                        shape = CircleShape
                     )
             )
             Spacer(Modifier.width(12.dp))
@@ -347,7 +465,7 @@ private fun ProfileRow(
                     if (nameDraft.isNotBlank()) onRename(nameDraft.trim())
                     editing = false
                 }) {
-                    Icon(Icons.Outlined.Add, "Save", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Outlined.Check, "Save", tint = MaterialTheme.colorScheme.primary)
                 }
             } else {
                 Column(modifier = Modifier.weight(1f)) {
@@ -363,12 +481,12 @@ private fun ProfileRow(
                         onClick = onSelect,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                    ) { Text("USE", style = MaterialTheme.typography.labelLarge, color = Color.White) }
+                    ) { Text("USE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary) }
                 } else {
                     Text("ACTIVE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
                 IconButton(onClick = { editing = true }) {
-                    Icon(Icons.Outlined.Tune, "Rename", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Outlined.Edit, "Rename", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (canDelete) {
                     IconButton(onClick = onDelete) {
@@ -378,8 +496,8 @@ private fun ProfileRow(
             }
         }
         Spacer(Modifier.height(8.dp))
-        SegmentedRow(
-            options = listOf("Auto" to "auto", "Mac" to "mac", "Win" to "windows", "Linux" to "linux"),
+        PillChoiceRow(
+            options = OsOptions,
             selectedValue = profile.targetOs,
             onSelect = onSetOs
         )
@@ -397,16 +515,16 @@ private fun AddProfileBlock(onAdd: (String, String) -> Unit) {
             value = name,
             onValueChange = { name = it },
             singleLine = true,
-            label = { Text("Profile name (e.g. Living Room TV)") },
+            label = { Text("Profile name (e.g. Steam Deck, Living Room TV)") },
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(Modifier.height(8.dp))
-        SegmentedRow(
-            options = listOf("Auto" to "auto", "Mac" to "mac", "Win" to "windows", "Linux" to "linux"),
+        Spacer(Modifier.height(10.dp))
+        PillChoiceRow(
+            options = OsOptions,
             selectedValue = os,
             onSelect = { os = it }
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Button(
             onClick = {
                 if (name.isNotBlank()) {
@@ -419,9 +537,9 @@ private fun AddProfileBlock(onAdd: (String, String) -> Unit) {
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
         ) {
-            Icon(Icons.Outlined.Add, null, tint = Color.White)
+            Icon(Icons.Outlined.Add, null, tint = MaterialTheme.colorScheme.onPrimary)
             Spacer(Modifier.width(8.dp))
-            Text("ADD PROFILE", style = MaterialTheme.typography.labelLarge, color = Color.White)
+            Text("ADD PROFILE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
         }
     }
 }
@@ -459,8 +577,11 @@ private fun DisplayTab(p: AppPreferences, vm: SettingsViewModel) {
 }
 
 @Composable
-private fun AboutTab() {
+private fun AboutTab(vm: SettingsViewModel) {
     val context = LocalContext.current
+    val palette = MaterialTheme.synth
+    val connState by vm.connectionState.collectAsStateWithLifecycle()
+    val appRegistered by vm.appRegistered.collectAsStateWithLifecycle()
 
     Column(
         modifier = Modifier
@@ -471,79 +592,86 @@ private fun AboutTab() {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outline,
-                    shape = RoundedCornerShape(20.dp)
-                )
-                .background(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(20.dp)
-                )
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
                 .padding(20.dp)
         ) {
             Column {
-                Text(
-                    "LINKPAD",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Text("LINKPAD", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(4.dp))
-                // Show version number from PackageInfo
                 val versionName = remember {
                     runCatching {
                         val info = context.packageManager.getPackageInfo(context.packageName, 0)
-                        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-                            info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
-                        "v${info.versionName} (Build $code)"
+                        "v${info.versionName} (Build ${info.longVersionCode})"
                     }.getOrDefault("Unknown version")
                 }
                 Text(
                     versionName,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Wireless keyboard, mouse and media remote over Bluetooth.",
+                    "Wireless keyboard, multi-touch trackpad, Steam Deck & media remote over Bluetooth.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
         }
 
+        SectionLabel("CONNECTION DIAGNOSTICS")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DiagnosticRow("Bluetooth Hardware", if (vm.isBluetoothSupported()) "Supported" else "Missing", vm.isBluetoothSupported())
+            DiagnosticRow("Bluetooth Adapter", if (vm.isBluetoothEnabled()) "Enabled" else "Off", vm.isBluetoothEnabled())
+            DiagnosticRow(
+                "BT Permissions",
+                if (vm.hasConnectPermission() && vm.hasScanPermission()) "Granted" else "Missing",
+                vm.hasConnectPermission() && vm.hasScanPermission()
+            )
+            DiagnosticRow("HID Profile", if (appRegistered) "Registered" else "Not registered", appRegistered)
+            val linkText = when (val s = connState) {
+                is ConnectionState.Connected -> "Connected (${s.deviceName ?: s.device.address})"
+                is ConnectionState.Connecting -> "Connecting…"
+                is ConnectionState.Error -> s.message
+                else -> "Disconnected"
+            }
+            DiagnosticRow("Active Link", linkText, connState is ConnectionState.Connected)
+            DiagnosticRow(
+                "Air Mouse Gyro",
+                when {
+                    vm.isGameModeAvailable() -> "Game Rotation Vector"
+                    vm.isSensorAvailable() -> "Classic Gyroscope"
+                    else -> "Unavailable"
+                },
+                vm.isSensorAvailable(),
+                neutralColor = palette.cyan
+            )
+        }
+
         SectionLabel("DEVELOPER")
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 0.dp)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outline,
-                    shape = RoundedCornerShape(16.dp)
-                )
-                .background(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(16.dp)
-                )
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp))
                 .padding(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                            shape = androidx.compose.foundation.shape.CircleShape
-                        ),
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        Icons.Outlined.Info,
-                        null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Icon(Icons.Outlined.Info, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 }
                 Spacer(Modifier.width(14.dp))
                 Column {
@@ -555,10 +683,9 @@ private fun AboutTab() {
 
         SectionLabel("SOURCE")
         Text(
-            "View the source on GitHub. Open issues for bugs in Touchpad, Home, Media or any other screen.",
+            "View the source on GitHub. Open issues for bugs in Touchpad, Deck, Media or any other screen.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 0.dp)
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         Button(
@@ -567,33 +694,96 @@ private fun AboutTab() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { context.startActivity(intent) }
             },
-            modifier = Modifier.fillMaxWidth().height(56.dp),
+            modifier = Modifier.fillMaxWidth().height(54.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
         ) {
-            GitHubMark(tint = Color.White, size = 22.dp)
+            GitHubMark(tint = MaterialTheme.colorScheme.onPrimary, size = 22.dp)
             Spacer(Modifier.width(10.dp))
-            Text("VIEW ON GITHUB", style = MaterialTheme.typography.labelLarge, color = Color.White)
+            Text("VIEW ON GITHUB", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
             Spacer(Modifier.width(8.dp))
-            Icon(Icons.Outlined.OpenInNew, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiagnosticRow(
+    label: String,
+    value: String,
+    ok: Boolean,
+    neutralColor: Color? = null
+) {
+    val palette = MaterialTheme.synth
+    val badgeColor = if (ok) (neutralColor ?: palette.green) else palette.error
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            value,
+            style = MaterialTheme.typography.labelSmall,
+            color = badgeColor,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(badgeColor.copy(alpha = 0.12f))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+private val VolumeButtonModes = listOf(
+    Triple("remote",             "Host volume",       "Volume keys change the connected computer or TV's volume"),
+    Triple("system",             "Phone volume",      "Volume keys control this phone as usual"),
+    Triple("left_click",         "Left click",        "Both volume keys send a left mouse click"),
+    Triple("right_click",        "Right click",       "Both volume keys send a right mouse click"),
+    Triple("up_left_down_right", "Vol\u2191 left \u00b7 Vol\u2193 right", "Volume up left-clicks, volume down right-clicks"),
+    Triple("up_right_down_left", "Vol\u2191 right \u00b7 Vol\u2193 left", "Volume up right-clicks, volume down left-clicks"),
+    Triple("disabled",           "Do nothing",        "Volume keys are ignored while Linkpad is open")
+)
+
 @Composable
 private fun VolumeButtonOptions(selected: String, onSelect: (String) -> Unit) {
-    // 3 selectable options only
-    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        SegmentedRow(
-            options = listOf(
-                "Remote"   to "remote",
-                "System"   to "system",
-                "Vol↑=L/↓=R" to "up_left_down_right"
-            ),
-            selectedValue = selected,
-            onSelect = onSelect
-        )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        VolumeButtonModes.forEach { (value, label, description) ->
+            val isSelected = selected == value
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .selectable(
+                        selected = isSelected,
+                        onClick = { onSelect(value) },
+                        role = Role.RadioButton
+                    )
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(selected = isSelected, onClick = null)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -603,7 +793,7 @@ private fun SectionLabel(text: String) {
         text,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 6.dp)
+        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 6.dp)
     )
 }
 
@@ -622,7 +812,7 @@ private fun SettingRow(
     ) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             if (subtitle != null) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -640,7 +830,7 @@ private fun SliderSetting(
     range: IntRange,
     onChange: (Int) -> Unit
 ) {
-    var localValue by remember(value) { androidx.compose.runtime.mutableFloatStateOf(value.toFloat()) }
+    var localValue by remember(value) { mutableFloatStateOf(value.toFloat()) }
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -706,8 +896,49 @@ private fun SegmentedRow(
                 selected = selectedValue == value,
                 onClick = { onSelect(value) },
                 shape = SegmentedButtonDefaults.itemShape(idx, options.size),
-                label = { Text(label, style = MaterialTheme.typography.labelLarge) }
+                label = { Text(label, style = MaterialTheme.typography.labelMedium) }
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PillChoiceRow(
+    options: List<Pair<String, String>>,
+    selectedValue: String,
+    onSelect: (String) -> Unit
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.forEach { (label, value) ->
+            val selected = selectedValue == value
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        else MaterialTheme.colorScheme.surface
+                    )
+                    .border(
+                        1.dp,
+                        if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline,
+                        RoundedCornerShape(10.dp)
+                    )
+                    .clickable { onSelect(value) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -756,7 +987,7 @@ private val GitHubMarkVector: ImageVector by lazy {
 }
 
 @Composable
-private fun GitHubMark(tint: Color, size: androidx.compose.ui.unit.Dp) {
+private fun GitHubMark(tint: Color, size: Dp) {
     Icon(
         imageVector = GitHubMarkVector,
         contentDescription = "GitHub",

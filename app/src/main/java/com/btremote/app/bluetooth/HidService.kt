@@ -1,6 +1,7 @@
 package com.btremote.app.bluetooth
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -31,6 +32,7 @@ import java.util.concurrent.Executors
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -38,6 +40,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.btremote.app.data.PreferencesRepository
 
@@ -68,12 +72,15 @@ class HidService : Service() {
     @Volatile private var userInitiatedDisconnect = false
     private var reconnectAttempts = 0
     private val maxReconnectAttempts = 5
+    private var reconnectJob: Job? = null
+    private var connectTimeoutJob: Job? = null
 
     private val executor = Executors.newSingleThreadExecutor()
 
     private var btStateReceiverRegistered = false
 
     private val btStateReceiver = object : BroadcastReceiver() {
+        @SuppressLint("MissingPermission")
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
@@ -164,55 +171,50 @@ class HidService : Service() {
         // BUG 23 — Only promote to foreground when actually connected to avoid ForegroundServiceStartNotAllowedException
         serviceScope.launch(Dispatchers.Main) {
             combine(
-                preferencesRepository.preferences,
+                preferencesRepository.preferences.map { it.backgroundServiceNotification }.distinctUntilChanged(),
                 _connectionState
-            ) { prefs, connState ->
+            ) { bgNotification, connState ->
                 // Only run foreground when connected OR backgroundServiceNotification enabled
-                prefs.backgroundServiceNotification || connState is ConnectionState.Connected
-            }.collect { shouldBeForeground ->
+                bgNotification || connState is ConnectionState.Connected
+            }.distinctUntilChanged().collect { shouldBeForeground ->
                 if (shouldBeForeground) {
-                    if (!isForeground) {
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                startForeground(
-                                    NOTIFICATION_ID,
-                                    buildNotification(lastNotificationText),
-                                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-                                )
-                            } else {
-                                startForeground(NOTIFICATION_ID, buildNotification(lastNotificationText))
-                            }
-                            isForeground = true
-                            Log.i(TAG, "Promoted to foreground service")
-                        } catch (t: Throwable) {
-                            Log.e(TAG, "startForeground failed: ${t.message}")
-                        }
-                    }
+                    promoteToForeground()
                 } else {
-                    if (isForeground) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                        } else {
-                            @Suppress("DEPRECATION")
-                            stopForeground(true)
-                        }
-                        isForeground = false
-                        Log.i(TAG, "Demoted from foreground service")
-                    }
+                    demoteFromForeground()
                 }
             }
         }
 
-        // BUG 11 — Load last connected address from DataStore and immediately auto-connect
+        // BUG 11 — Keep lastConnectedAddress mirrored from DataStore for auto-reconnect
         serviceScope.launch {
-            // Collect only the FIRST prefs emission to get the saved address
-            val savedAddress = preferencesRepository.preferences
-                .collect { appPrefs ->
-                    if (lastConnectedAddress == null && appPrefs.lastConnectedDeviceAddress.isNotBlank()) {
-                        lastConnectedAddress = appPrefs.lastConnectedDeviceAddress
+            preferencesRepository.preferences
+                .map { it.lastConnectedDeviceAddress }
+                .distinctUntilChanged()
+                .collect { addr ->
+                    if (lastConnectedAddress == null && addr.isNotBlank()) {
+                        lastConnectedAddress = addr
                         Log.i(TAG, "Loaded last connected address: $lastConnectedAddress — will auto-connect")
                     }
                 }
+        }
+
+        // Dead-link detection. HidReportSender raises this after N consecutive send
+        // failures, which means the L2CAP channel is gone even though no ACL disconnect
+        // arrived (common on Windows sniff-mode drops). Tear the link down explicitly so
+        // the normal auto-reconnect backoff takes over instead of silently losing input.
+        reportSender.onConsecutiveFailures = {
+            serviceScope.launch {
+                val state = _connectionState.value
+                if (state is ConnectionState.Connected) {
+                    val device = state.device
+                    Log.w(TAG, "Consecutive send failures — dropping link to ${device.address}")
+                    _connectionState.value = ConnectionState.Disconnected
+                    reportSender.attach(null, null)
+                    updateNotification(getString(R.string.notification_text_disconnected))
+                    disconnectSafely(device)
+                    if (!userInitiatedDisconnect) scheduleAutoReconnect(device)
+                }
+            }
         }
 
         registerBtStateReceiver()
@@ -228,12 +230,57 @@ class HidService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // Fulfill startForegroundService() contract immediately before DataStore emits
+        if (intent?.getBooleanExtra(EXTRA_REQUIRE_FOREGROUND, false) == true) {
+            promoteToForeground()
+        }
         return START_STICKY
+    }
+
+    private fun promoteToForeground() {
+        if (isForeground) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification(lastNotificationText),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, buildNotification(lastNotificationText))
+            }
+            isForeground = true
+            Log.i(TAG, "Promoted to foreground service")
+        } catch (t: Throwable) {
+            Log.e(TAG, "startForeground failed: ${t.message}")
+        }
+    }
+
+    private fun demoteFromForeground() {
+        if (!isForeground) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        isForeground = false
+        Log.i(TAG, "Demoted from foreground service")
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
+    @SuppressLint("MissingPermission")
+    private fun disconnectSafely(device: BluetoothDevice) {
+        try {
+            hidDevice?.disconnect(device)
+        } catch (t: Throwable) {
+            Log.w(TAG, "forced disconnect: ${t.message}")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     override fun onDestroy() {
+        // Drop the callback before cancelling the scope — HidReportSender is a @Singleton
+        // and outlives this service, so a stale lambda would retain a destroyed instance.
+        reportSender.onConsecutiveFailures = null
+        reconnectJob?.cancel()
+        connectTimeoutJob?.cancel()
         serviceScope.cancel()
         try {
             hidDevice?.unregisterApp()
@@ -258,14 +305,18 @@ class HidService : Service() {
         fun getService(): HidService = this@HidService
     }
 
-    // BUG 1 — Connection timeout: wrap connect in withTimeout(15s)
-    fun connectToDevice(device: BluetoothDevice) {
+    @SuppressLint("MissingPermission")
+    fun connectToDevice(device: BluetoothDevice, resetBackoff: Boolean = true) {
         if (!hasBluetoothConnectPermission()) {
             _connectionState.value = ConnectionState.Error("Missing BLUETOOTH_CONNECT permission")
             return
         }
+        reconnectJob?.cancel()
+        reconnectJob = null
+        connectTimeoutJob?.cancel()
+        connectTimeoutJob = null
         userInitiatedDisconnect = false
-        reconnectAttempts = 0
+        if (resetBackoff) reconnectAttempts = 0
         val bond = device.bondState
         if (bond != BluetoothDevice.BOND_BONDED) {
             ensureDiscoverable()
@@ -295,13 +346,13 @@ class HidService : Service() {
                 } else {
                     // Fire connect — result arrives via onConnectionStateChanged callback (async)
                     proxy.connect(device)
-                    // FIX: Watch state flow for 15s; if still Connecting, surface a timeout error
-                    // (withTimeout around proxy.connect is wrong — it's fire-and-forget)
-                    serviceScope.launch {
+                    // Watch state flow for 15s; if still Connecting, surface a timeout error
+                    connectTimeoutJob = serviceScope.launch {
                         delay(15_000L)
                         val cur = _connectionState.value
                         if (cur is ConnectionState.Connecting && cur.device.address == device.address) {
                             Log.w(TAG, "Connection timed out for ${device.address}")
+                            if (pendingTarget?.address == device.address) pendingTarget = null
                             _connectionState.value = ConnectionState.Error("Connection timed out")
                         }
                     }
@@ -312,16 +363,31 @@ class HidService : Service() {
         }
     }
 
+    @SuppressLint("MissingPermission")
     fun disconnectCurrent() {
-        val proxy = hidDevice ?: return
+        reconnectJob?.cancel()
+        reconnectJob = null
+        connectTimeoutJob?.cancel()
+        connectTimeoutJob = null
+        pendingTarget = null
+        userInitiatedDisconnect = true
+        val proxy = hidDevice
         val state = _connectionState.value
-        if (state is ConnectionState.Connected) {
-            userInitiatedDisconnect = true
-            try {
-                proxy.disconnect(state.device)
-            } catch (t: Throwable) {
-                Log.w(TAG, "disconnect: ${t.message}")
+        when (state) {
+            is ConnectionState.Connected -> {
+                try {
+                    proxy?.disconnect(state.device)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "disconnect: ${t.message}")
+                }
             }
+            is ConnectionState.Connecting -> {
+                try {
+                    proxy?.disconnect(state.device)
+                } catch (_: Throwable) { }
+                _connectionState.value = ConnectionState.Disconnected
+            }
+            else -> Unit
         }
     }
 
@@ -340,11 +406,14 @@ class HidService : Service() {
         }
         reconnectAttempts++
         Log.i(TAG, "Scheduling auto-reconnect attempt $reconnectAttempts in ${delayMs}ms")
-        serviceScope.launch {
+        reconnectJob?.cancel()
+        reconnectJob = serviceScope.launch {
             delay(delayMs)
-            if (_connectionState.value !is ConnectionState.Connected && !userInitiatedDisconnect) {
+            if (_connectionState.value !is ConnectionState.Connected &&
+                _connectionState.value !is ConnectionState.Connecting &&
+                !userInitiatedDisconnect) {
                 Log.i(TAG, "Auto-reconnecting to ${device.address}")
-                connectToDevice(device)
+                connectToDevice(device, resetBackoff = false)
             }
         }
     }
@@ -365,6 +434,7 @@ class HidService : Service() {
         btStateReceiverRegistered = true
     }
 
+    @SuppressLint("MissingPermission")
     private fun ensureDiscoverable() {
         val adapter = bluetoothAdapter ?: return
         try {
@@ -425,6 +495,7 @@ class HidService : Service() {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private fun registerApp(proxy: BluetoothHidDevice) {
         // BUG 21 fix: BluetoothHidDeviceAppSdpSettings takes exactly 5 params
         // (name, description, provider, subclass, descriptor) — no COUNTRY arg in Android API
@@ -455,6 +526,7 @@ class HidService : Service() {
     }
 
     private val callback = object : BluetoothHidDevice.Callback() {
+        @SuppressLint("MissingPermission")
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             super.onAppStatusChanged(pluggedDevice, registered)
             Log.i(TAG, "onAppStatusChanged: registered=$registered plugged=${pluggedDevice?.address}")
@@ -503,6 +575,10 @@ class HidService : Service() {
             Log.i(TAG, "onConnectionStateChanged: ${device.address} state=$state")
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    connectTimeoutJob?.cancel()
+                    connectTimeoutJob = null
+                    reconnectJob?.cancel()
+                    reconnectJob = null
                     lastNotificationText = buildConnectedText(device)
                     _connectionState.value = ConnectionState.Connected(device)
                     reportSender.attach(hidDevice, device)
@@ -535,6 +611,7 @@ class HidService : Service() {
             }
         }
 
+        @SuppressLint("MissingPermission")
         override fun onGetReport(device: BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
             // BUG 5 — Return ERROR_RSP_INVALID_RPT_ID for unknown report IDs
             val size = when (id) {
@@ -558,6 +635,7 @@ class HidService : Service() {
         }
 
         // BUG 4 — Acknowledge onSetReport to prevent Windows HID stall
+        @SuppressLint("MissingPermission")
         override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) {
             try {
                 hidDevice?.replyReport(device, type, id, data ?: ByteArray(0))
@@ -576,6 +654,7 @@ class HidService : Service() {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private fun buildConnectedText(device: BluetoothDevice): String {
         val name = runCatching { device.name }.getOrNull() ?: device.address
         return getString(R.string.notification_text_connected, name)
@@ -608,17 +687,15 @@ class HidService : Service() {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.channel_name),
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = getString(R.string.channel_description)
-            }
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = getString(R.string.channel_description)
         }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(channel)
     }
 
     private fun hasBluetoothConnectPermission(): Boolean =
@@ -630,5 +707,6 @@ class HidService : Service() {
         private const val TAG = "HidService"
         private const val CHANNEL_ID = "bt_remote_hid_channel"
         private const val NOTIFICATION_ID = 0xB7E
+        const val EXTRA_REQUIRE_FOREGROUND = "extra_require_foreground"
     }
 }

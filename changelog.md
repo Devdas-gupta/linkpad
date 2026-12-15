@@ -1,4 +1,22 @@
-# BTRemote (Linkpad) — UPDATE NOTES
+# BTRemote (Linkpad) - UPDATE NOTES
+
+---
+
+## Major Updates in v1.4.0
+
+### 1. Mac 3-Finger & 4-Finger Trackpad Gestures
+- **3-Finger Gestures**: Swipe up/down for Mission Control and App Expose, swipe left/right to switch Spaces (with natural swipe direction option), configurable 3-finger tap (Middle Click, Look Up, Mission Control), and optional macOS-style 3-finger drag mode.
+- **4-Finger Gestures**: Swipe up/down for Fullscreen and Show Desktop, swipe left/right for App Switcher, Browser Back/Forward, or Spaces, 4-finger tap for Spotlight/Screenshot/Desktop, and 4-finger pinch/spread for Launchpad/Show Desktop.
+- **2-Finger Pinch-to-Zoom & Acceleration**: Pinch/spread sends Zoom Out/In per OS, plus smooth pointer acceleration, live touch halos, a floating Gesture HUD pill, and an interactive Gestures guide dialog on the Touchpad tab.
+
+### 2. Steam Deck Support (Experimental, Untested on Hardware)
+- **Dual-Mode Remote Tab**: Added a TV Remote / Steam Deck switcher with dedicated Gaming Mode controls (`STEAM` `Ctrl+1`, `••• QAM` `Ctrl+2`, Overlay `Shift+Tab`, Screenshot `F12`, `L1`/`R1`, `A`/`B`/`X`/`Y`, switchable DPAD/WASD ring) and KDE Plasma Desktop shortcuts (KRunner, Overview, Show Desktop, terminal Copy/Paste).
+- **Steam Deck Profile & Shortcuts**: Added Steam Deck host profile support, a Steam Deck shortcut row in the Keyboard tab, and Steam Deck custom shortcut tagging. (Not yet tested on physical Steam Deck hardware; feedback via GitHub Issues or forks is welcome.)
+
+### 3. Smooth UI, Adaptive Theme & Reliability Fixes
+- **Adaptive Dark & Light Palette**: Added proper Porcelain Studio light surfaces alongside SoulExtender Synth dark glass tokens, GPU-scaled press animations, and global `touchVibrations` enforcement.
+- **Top-Bar Host Profile Switcher & Connection Diagnostics**: Switch active host profiles in one tap from the top bar and inspect Bluetooth/permission/HID/sensor health in Settings -> About.
+- **Bug Fixes**: Wired real hardware keyboard Direct Input mode, fixed `"win"` vs `"windows"` custom shortcut filtering, prevented gyro recalibration on unrelated preference updates, fixed accidental clicks while scrolling the TV Remote, fixed excess delta truncation on mouse flush, and hardened `BootReceiver` / `HidService` for Android 14/15.
 
 ---
 

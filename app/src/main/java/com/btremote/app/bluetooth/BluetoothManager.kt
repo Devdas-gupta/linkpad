@@ -3,6 +3,7 @@ package com.btremote.app.bluetooth
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager as AndroidBluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
@@ -24,17 +25,27 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+
+enum class DeviceCategory {
+    COMPUTER,
+    TV_AUDIO,
+    PHONE,
+    PERIPHERAL,
+    OTHER
+}
 
 data class DiscoveredDevice(
     val name: String,
     val address: String,
     val rssi: Int,
     val raw: BluetoothDevice,
-    val bonded: Boolean = false
+    val bonded: Boolean = false,
+    val category: DeviceCategory = DeviceCategory.OTHER
 )
 
 @Singleton
@@ -59,8 +70,10 @@ class BluetoothManager @Inject constructor(
         kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.SupervisorJob()
     )
     private var emitJob: kotlinx.coroutines.Job? = null
+    private var scanTimeoutJob: Job? = null
     @Volatile private var pendingEmit = false
     private val emitIntervalMs = 200L
+    private val maxScanDurationMs = 30_000L
 
     private val classicReceiver = object : BroadcastReceiver() {
         @SuppressLint("MissingPermission")
@@ -78,9 +91,8 @@ class BluetoothManager @Inject constructor(
                     if (!hasConnectPermission()) return
                     val name = runCatching { d.name }.getOrNull() ?: "(unknown)"
                     val bonded = runCatching { d.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
-                    synchronized(seen) {
-                        seen[d.address] = DiscoveredDevice(name, d.address, rssi, d, bonded)
-                    }
+                    val category = classifyDevice(d)
+                    upsertDevice(name, d.address, rssi, d, bonded, category)
                     scheduleEmit()
                 }
                 BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
@@ -103,7 +115,8 @@ class BluetoothManager @Inject constructor(
                 address = it.address,
                 rssi = 0,
                 raw = it,
-                bonded = true
+                bonded = true,
+                category = classifyDevice(it)
             )
         }
     }
@@ -165,10 +178,20 @@ class BluetoothManager @Inject constructor(
             Log.w(TAG, "startScan(BLE): ${t.message}")
         }
         _scanning.value = true
+        scanTimeoutJob?.cancel()
+        scanTimeoutJob = emitScope.launch {
+            delay(maxScanDurationMs)
+            stopScan()
+        }
     }
 
     @SuppressLint("MissingPermission")
     fun stopScan() {
+        scanTimeoutJob?.cancel()
+        scanTimeoutJob = null
+        emitJob?.cancel()
+        emitJob = null
+        pendingEmit = false
         if (!_scanning.value) return
         try {
             scanner?.stopScan(scanCallback)
@@ -187,6 +210,41 @@ class BluetoothManager @Inject constructor(
         _scanning.value = false
     }
 
+    @SuppressLint("MissingPermission")
+    private fun classifyDevice(device: BluetoothDevice): DeviceCategory {
+        val major = runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull() ?: return DeviceCategory.OTHER
+        return when (major) {
+            BluetoothClass.Device.Major.COMPUTER -> DeviceCategory.COMPUTER
+            BluetoothClass.Device.Major.AUDIO_VIDEO -> DeviceCategory.TV_AUDIO
+            BluetoothClass.Device.Major.PHONE -> DeviceCategory.PHONE
+            BluetoothClass.Device.Major.PERIPHERAL -> DeviceCategory.PERIPHERAL
+            else -> DeviceCategory.OTHER
+        }
+    }
+
+    private fun upsertDevice(
+        name: String,
+        address: String,
+        rssi: Int,
+        raw: BluetoothDevice,
+        bonded: Boolean,
+        category: DeviceCategory
+    ) {
+        synchronized(seen) {
+            val prev = seen[address]
+            val resolvedName = if (name == "(unknown)" && prev != null && prev.name != "(unknown)") prev.name else name
+            val resolvedCategory = if (category == DeviceCategory.OTHER && prev != null) prev.category else category
+            seen[address] = DiscoveredDevice(
+                name = resolvedName,
+                address = address,
+                rssi = if (rssi == 0 && prev != null && prev.rssi != 0) prev.rssi else rssi,
+                raw = raw,
+                bonded = bonded || (prev?.bonded == true),
+                category = resolvedCategory
+            )
+        }
+    }
+
     private fun sortedView(): List<DiscoveredDevice> {
         val snapshot = synchronized(seen) { seen.values.toList() }
         return snapshot.sortedWith(compareByDescending<DiscoveredDevice> { it.bonded }.thenByDescending { it.rssi })
@@ -199,9 +257,7 @@ class BluetoothManager @Inject constructor(
             val device = r.device ?: return
             val name = runCatching { device.name }.getOrNull() ?: r.scanRecord?.deviceName ?: "(unknown)"
             val bonded = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
-            synchronized(seen) {
-                seen[device.address] = DiscoveredDevice(name, device.address, r.rssi, device, bonded)
-            }
+            upsertDevice(name, device.address, r.rssi, device, bonded, classifyDevice(device))
             scheduleEmit()
         }
 

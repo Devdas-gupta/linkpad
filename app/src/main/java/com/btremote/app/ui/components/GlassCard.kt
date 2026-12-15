@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -15,14 +16,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.btremote.app.ui.theme.GlassBorderDark
-import com.btremote.app.ui.theme.GlassDark
-import com.btremote.app.ui.theme.GlassGradientBottom
-import com.btremote.app.ui.theme.GlassGradientTop
+import com.btremote.app.ui.theme.synth
 
 /**
- * Glassmorphism card — translucent frosted-glass surface with a subtle top-sheen gradient
- * and a thin white-alpha border. Works on top of the deep dark background.
+ * Glassmorphism card — adaptive translucent frosted-glass surface with top specular sheen
+ * and crisp hairline rim for both Dark ("SoulExtender Synth") and Light ("Porcelain Studio") themes.
  */
 @Composable
 fun GlassCard(
@@ -34,10 +32,11 @@ fun GlassCard(
     innerPadding: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val palette = MaterialTheme.synth
     val borderColor = if (glowAlpha > 0f)
         glowColor.copy(alpha = glowAlpha)
     else
-        GlassBorderDark
+        palette.glassBorder
 
     Box(
         modifier = modifier
@@ -45,9 +44,9 @@ fun GlassCard(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        GlassGradientTop,
-                        GlassDark,
-                        GlassGradientBottom
+                        palette.glassTopSheen,
+                        palette.glassFill,
+                        palette.glassBottomSheen
                     )
                 )
             )

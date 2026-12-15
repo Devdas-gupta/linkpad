@@ -50,7 +50,10 @@ class PairedDeviceRepository @Inject constructor(
     }
 
     private fun encode(list: List<PairedDeviceEntry>): String =
-        list.joinToString(separator) { "${it.name}$pairSeparator${it.address}" }
+        list.joinToString(separator) { entry ->
+            val safeName = entry.name.replace(separator, " ").replace(pairSeparator, " ")
+            "$safeName$pairSeparator${entry.address}"
+        }
 
     private fun decode(raw: String): List<PairedDeviceEntry> {
         if (raw.isBlank()) return emptyList()

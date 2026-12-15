@@ -76,10 +76,7 @@ import com.btremote.app.bluetooth.MODIFIER_LEFT_CTRL
 import com.btremote.app.bluetooth.MODIFIER_LEFT_GUI
 import com.btremote.app.bluetooth.MODIFIER_LEFT_SHIFT
 import com.btremote.app.data.CustomShortcut
-import com.btremote.app.ui.theme.GlowCyan
-import com.btremote.app.ui.theme.GlowPink
-import com.btremote.app.ui.theme.GlowPrimary
-import com.btremote.app.ui.theme.NeonGreen
+import com.btremote.app.ui.theme.synth
 import java.util.UUID
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -108,7 +105,7 @@ private fun modLabelsFor(modifiers: Int, os: String): String {
 
 private fun keyLabel(code: Int): String? {
     if (code == 0) return null
-    val k = HidKeyCode.values().firstOrNull { it.code.toInt() and 0xFF == code } ?: return null
+    val k = HidKeyCode.entries.firstOrNull { it.code.toInt() and 0xFF == code } ?: return null
     return when (k) {
         HidKeyCode.SPACE -> "Space"
         HidKeyCode.ENTER -> "Enter"
@@ -136,10 +133,29 @@ private fun keyLabel(code: Int): String? {
     }
 }
 
+private fun normalizeShortcutOs(os: String): String = when (os.lowercase()) {
+    "windows", "win" -> "win"
+    "steamdeck", "deck" -> "deck"
+    "mac" -> "mac"
+    "linux" -> "linux"
+    else -> os.lowercase()
+}
+
 private fun comboLabel(sc: CustomShortcut): String {
     val mods = modLabelsFor(sc.modifiers, sc.os.takeIf { it != "both" } ?: "win")
     val key  = keyLabel(sc.keyCode)
     return listOfNotNull(mods.ifBlank { null }, key).joinToString(" + ")
+}
+
+@Composable
+private fun shortcutAccent(os: String): Color {
+    val palette = MaterialTheme.synth
+    return when (normalizeShortcutOs(os)) {
+        "mac" -> palette.cyan
+        "win" -> palette.violet
+        "deck" -> palette.amber
+        else -> palette.green
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -155,8 +171,11 @@ fun CustomShortcutRow(
     onEdit: (CustomShortcut) -> Unit,
     onDelete: (CustomShortcut) -> Unit
 ) {
+    val palette = MaterialTheme.synth
+    val normalizedTarget = normalizeShortcutOs(targetOs)
     val visible = shortcuts.filter {
-        it.os == "both" || it.os == targetOs || targetOs == "auto"
+        val scOs = normalizeShortcutOs(it.os)
+        scOs == "both" || scOs == normalizedTarget || normalizedTarget == "auto"
     }
 
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -174,12 +193,12 @@ fun CustomShortcutRow(
                 modifier = Modifier
                     .size(50.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(GlowPrimary.copy(alpha = 0.10f))
-                    .border(1.dp, GlowPrimary.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    .pointerInput(Unit) { detectTapGestures(onTap = { onAdd() }) },
+                    .background(palette.violet.copy(alpha = 0.10f))
+                    .border(1.dp, palette.violet.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .pointerInput(onAdd) { detectTapGestures(onTap = { onAdd() }) },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.Add, "Add shortcut", tint = GlowPrimary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Add, "Add shortcut", tint = palette.violet, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -199,11 +218,7 @@ private fun CustomShortcutChip(
     var pressed      by remember { mutableStateOf(false) }
     var showActions  by remember { mutableStateOf(false) }
 
-    val accent = when (shortcut.os) {
-        "mac"  -> GlowCyan
-        "win"  -> GlowPrimary
-        else   -> NeonGreen
-    }
+    val accent = shortcutAccent(shortcut.os)
     val scale  by animateFloatAsState(if (pressed) 0.93f else 1f, spring(stiffness = Spring.StiffnessMediumLow), label = "cs")
     val bgAlpha by animateFloatAsState(if (pressed) 0.22f else 0.09f, tween(80), label = "csbg")
 
@@ -227,9 +242,14 @@ private fun CustomShortcutChip(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             // Tiny OS badge
             Text(
-                text = when (shortcut.os) { "mac" -> "⌘" ; "win" -> "⊞" ; else -> "✦" },
+                text = when (normalizeShortcutOs(shortcut.os)) {
+                    "mac" -> "⌘"
+                    "win" -> "⊞"
+                    "deck" -> "◈"
+                    else -> "✦"
+                },
                 fontSize = 9.sp,
-                color = accent.copy(alpha = 0.65f),
+                color = accent.copy(alpha = 0.7f),
                 fontWeight = FontWeight.Bold
             )
             Text(
@@ -259,11 +279,8 @@ private fun ShortcutActionsDialog(
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val accent = when (shortcut.os) {
-        "mac"  -> GlowCyan
-        "win"  -> GlowPrimary
-        else   -> NeonGreen
-    }
+    val palette = MaterialTheme.synth
+    val accent = shortcutAccent(shortcut.os)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -320,7 +337,7 @@ private fun ShortcutActionsDialog(
                     ActionRowButton(
                         label = "Delete Shortcut",
                         icon = Icons.Outlined.Delete,
-                        color = GlowPink
+                        color = palette.pink
                     ) {
                         onDismiss()
                         onDelete()
@@ -400,9 +417,9 @@ fun CustomShortcutEditorDialog(
 
     // ── Key data computed once at dialog root — NOT inside nested lambdas ──
     // This ensures Compose tracks keyGroup reads at the right recomposition scope.
-    val letters = remember { HidKeyCode.values().filter { it.name.length == 1 && it.name[0].isLetter() }.sortedBy { it.name } }
-    val numbers = remember { HidKeyCode.values().filter { it.name.startsWith("NUM_") }.sortedBy { it.name } }
-    val fkeys   = remember { HidKeyCode.values().filter { it.name.length in 2..3 && it.name[0] == 'F' && it.name.drop(1).all { c -> c.isDigit() } }.sortedBy { it.code } }
+    val letters = remember { HidKeyCode.entries.filter { it.name.length == 1 && it.name[0].isLetter() }.sortedBy { it.name } }
+    val numbers = remember { HidKeyCode.entries.filter { it.name.startsWith("NUM_") }.sortedBy { it.name } }
+    val fkeys   = remember { HidKeyCode.entries.filter { it.name.length in 2..3 && it.name[0] == 'F' && it.name.drop(1).all { c -> c.isDigit() } }.sortedBy { it.code } }
     val special = remember {
         listOf(
             HidKeyCode.SPACE, HidKeyCode.ENTER, HidKeyCode.TAB, HidKeyCode.ESCAPE,
@@ -427,7 +444,8 @@ fun CustomShortcutEditorDialog(
     val modKeys    = if (isMac) MOD_KEYS_MAC else MOD_KEYS_WIN
     val labelError = label.isBlank()
     val comboError = modifiers == 0 && keyCode == 0
-    val accentColor = when (selectedOs) { "mac" -> GlowCyan ; "win" -> GlowPrimary ; else -> NeonGreen }
+    val palette    = MaterialTheme.synth
+    val accentColor = shortcutAccent(selectedOs)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -508,7 +526,7 @@ fun CustomShortcutEditorDialog(
                                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
                                     .border(
                                         1.dp,
-                                        if (labelError && label.isNotEmpty()) GlowPink.copy(alpha = 0.6f)
+                                        if (labelError && label.isNotEmpty()) palette.pink.copy(alpha = 0.6f)
                                         else accentColor.copy(alpha = 0.25f),
                                         RoundedCornerShape(10.dp)
                                     )
@@ -527,13 +545,17 @@ fun CustomShortcutEditorDialog(
 
                 // ── Platform ────────────────────────────────────────────────
                 DialogSection("PLATFORM") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
                         listOf(
-                            Triple("mac",  "macOS ⌘", GlowCyan),
-                            Triple("win",  "Windows ⊞", GlowPrimary),
-                            Triple("both", "Both ✦", NeonGreen)
+                            Triple("mac",  "macOS ⌘", palette.cyan),
+                            Triple("win",  "Windows ⊞", palette.violet),
+                            Triple("deck", "Steam Deck ◈", palette.amber),
+                            Triple("both", "All ✦", palette.green)
                         ).forEach { (os, lbl, col) ->
-                            PlatformToggle(lbl, col, selectedOs == os) { selectedOs = os }
+                            PlatformToggle(lbl, col, normalizeShortcutOs(selectedOs) == os) { selectedOs = os }
                         }
                     }
                 }
@@ -615,8 +637,8 @@ fun CustomShortcutEditorDialog(
                 }
 
                 // ── Validation messages ─────────────────────────────────────
-                if (labelError) Text("⚠  Enter a button name", style = MaterialTheme.typography.labelSmall, color = GlowPink)
-                if (comboError) Text("⚠  Choose at least one modifier key or key", style = MaterialTheme.typography.labelSmall, color = GlowPink)
+                if (labelError) Text("⚠  Enter a button name", style = MaterialTheme.typography.labelSmall, color = palette.pink)
+                if (comboError) Text("⚠  Choose at least one modifier key or key", style = MaterialTheme.typography.labelSmall, color = palette.pink)
 
                 // ── Save button ─────────────────────────────────────────────
                 val canSave = !labelError && !comboError
